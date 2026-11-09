@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+import sys
+
+sys.path.insert(0, "/usr/lib/gpu-control")
+from gpucontrol.daemon import main  # noqa: E402
+
+main()

@@ -1,0 +1,32 @@
+[Unit]
+Description=GPU Control — aplica perfil y curva de ventilador NVIDIA
+After=nvidia-persistenced.service systemd-modules-load.service
+ConditionPathExists=/dev/nvidiactl
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/gpu-control/gpu-control-daemon
+Restart=on-failure
+RestartSec=5
+# Endurecimiento: solo necesita /dev/nvidia*, leer /etc/gpu-control y escribir /run/gpu-control
+# (RuntimeDirectory lo crea y es lo único escribible gracias a ProtectSystem=strict).
+RuntimeDirectory=gpu-control
+RuntimeDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

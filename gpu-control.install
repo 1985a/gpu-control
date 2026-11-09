@@ -1,0 +1,10 @@
+post_install() {
+  echo ">> GPU Control instalado."
+  echo "   En Sway necesitas un agente de polkit corriendo para aplicar ajustes, por ejemplo:"
+  echo "     exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1"
+  echo "   El servicio gpu-control.service lo activa la propia app al marcar 'Aplicar al iniciar'."
+}
+
+pre_remove() {
+  systemctl disable --now gpu-control.service >/dev/null 2>&1 || true
+}

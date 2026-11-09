@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""Lanzador de la interfaz gráfica."""
+import os
+import sys
+
+# Desde el repositorio: usar el paquete local; instalado: /usr/lib/gpu-control
+here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+for path in (here, "/usr/lib/gpu-control"):
+    if os.path.isdir(os.path.join(path, "gpucontrol")):
+        sys.path.insert(0, path)
+        break
+
+from gpucontrol.app import main  # noqa: E402
+
+sys.exit(main(sys.argv))
