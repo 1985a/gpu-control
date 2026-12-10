@@ -2,10 +2,11 @@ PREFIX  ?= /usr
 DESTDIR ?=
 LIBDIR  := $(DESTDIR)$(PREFIX)/lib/gpu-control
 
-.PHONY: install uninstall run mock test lint
+.PHONY: install uninstall run mock test lint icons
 
 install:
 	install -Dm644 -t $(LIBDIR)/gpucontrol gpucontrol/*.py
+	install -Dm644 -t $(LIBDIR)/data/icons data/icons/*.svg
 	install -Dm755 bin/gpu-control-helper $(LIBDIR)/gpu-control-helper
 	install -Dm755 bin/gpu-control-daemon $(LIBDIR)/gpu-control-daemon
 	install -Dm755 bin/gpu-control $(DESTDIR)$(PREFIX)/bin/gpu-control
@@ -37,3 +38,7 @@ test:
 # Análisis estático (configuración en pyproject.toml)
 lint:
 	uvx ruff check .
+
+# Regenerar los iconos simbólicos de data/icons (gpuc-*)
+icons:
+	python3 tools/make-icons.py

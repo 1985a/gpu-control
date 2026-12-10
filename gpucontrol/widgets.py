@@ -26,6 +26,9 @@ GRID = rgb("#252b34")
 MUTED = rgb("#8b95a3")
 TEXT = rgb("#e8ecf1")
 BG_DEEP = rgb("#0e1014")
+# clase CSS de cada color (definidas en app.CSS) para teñir iconos con el color de su dato
+TONE = {ACCENT: "tone-accent", ORANGE: "tone-orange", BLUE: "tone-blue", PINK: "tone-pink",
+        VIOLET: "tone-violet", RED: "tone-red"}
 
 
 def draw_text(cr, x, y, text, size=8.5, color=MUTED, align="left", valign="center", bold=False):
@@ -50,24 +53,32 @@ def draw_text(cr, x, y, text, size=8.5, color=MUTED, align="left", valign="cente
 
 
 class RingGauge(Gtk.Box):
-    """Anillo con el valor al centro y título/subtítulo a la derecha."""
+    """Anillo con el valor al centro; icono, título y subtítulo a la derecha."""
 
-    def __init__(self, title: str, color: str):
+    def __init__(self, title: str, color: str, icon_name: str | None = None):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.add_css_class("tile")
+        self.add_css_class("gauge")
         self.color = rgb(color)
         self.frac: float | None = None
 
         overlay = Gtk.Overlay()
-        self.area = Gtk.DrawingArea(content_width=76, content_height=76)
+        self.area = Gtk.DrawingArea(content_width=78, content_height=78)
         self.area.set_draw_func(self._draw)
         overlay.set_child(self.area)
         self.value = Gtk.Label(label="—", css_classes=["ring-value"])
         overlay.add_overlay(self.value)
         self.append(overlay)
 
-        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
-        col.append(Gtk.Label(label=title, xalign=0, css_classes=["tile-title"]))
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER)
+        head = Gtk.Box(spacing=6)
+        if icon_name:
+            im = Gtk.Image.new_from_icon_name(icon_name)
+            im.set_pixel_size(14)
+            im.add_css_class(TONE.get(color, "tone-accent"))  # el icono toma el color de su medidor
+            head.append(im)
+        head.append(Gtk.Label(label=title, xalign=0, css_classes=["tile-title"]))
+        col.append(head)
         self.sub = Gtk.Label(label="", xalign=0, css_classes=["tile-sub"], ellipsize=3, max_width_chars=16)
         col.append(self.sub)
         self.append(col)
@@ -79,19 +90,39 @@ class RingGauge(Gtk.Box):
         self.sub.set_label(sub)
         self.area.queue_draw()
 
+    def set_level(self, level: str) -> None:
+        """Tiñe la tarjeta: '' normal, 'warn' cerca del límite, 'fail' en el límite."""
+        for k in ("warn", "fail"):
+            if k == level:
+                self.add_css_class(k)
+            else:
+                self.remove_css_class(k)
+
     def _draw(self, area, cr, w, h):
-        r = min(w, h) / 2 - 6
+        r = min(w, h) / 2 - 7
         cx, cy = w / 2, h / 2
-        cr.set_line_width(8)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_width(8)
         cr.set_source_rgba(*GRID)
         cr.arc(cx, cy, r, 0, 2 * math.pi)
         cr.stroke()
-        if self.frac:
-            cr.set_source_rgba(*self.color)
-            start = -math.pi / 2
-            cr.arc(cx, cy, r, start, start + 2 * math.pi * self.frac)
-            cr.stroke()
+        if not self.frac:
+            return
+        start = -math.pi / 2
+        end = start + 2 * math.pi * self.frac
+        # halo suave debajo del arco
+        cr.set_line_width(13)
+        cr.set_source_rgba(*self.color[:3], 0.13)
+        cr.arc(cx, cy, r, start, end)
+        cr.stroke()
+        # arco con degradado: más claro al principio, color pleno al final
+        grad = cairo.LinearGradient(cx, cy - r, cx, cy + r)
+        grad.add_color_stop_rgba(0, *self.color[:3], 1.0)
+        grad.add_color_stop_rgba(1, *self.color[:3], 0.65)
+        cr.set_source(grad)
+        cr.set_line_width(8)
+        cr.arc(cx, cy, r, start, end)
+        cr.stroke()
 
 
 class LineChart(Gtk.DrawingArea):
@@ -100,7 +131,6 @@ class LineChart(Gtk.DrawingArea):
     def __init__(self, color: str, unit: str, fixed_max: float | None = None, height: int = 130):
         super().__init__(content_height=height, hexpand=True)
         self.color = rgb(color)
-        self.fill = rgb(color, 0.10)
         self.unit = unit
         self.fixed_max = fixed_max
         self.points: list[tuple[float, float]] = []
@@ -169,7 +199,10 @@ class LineChart(Gtk.DrawingArea):
             cr.line_to(x, y)
         cr.line_to(pts[-1][0], top + ph)
         cr.close_path()
-        cr.set_source_rgba(*self.fill)
+        fill = cairo.LinearGradient(0, top, 0, top + ph)
+        fill.add_color_stop_rgba(0, *self.color[:3], 0.28)
+        fill.add_color_stop_rgba(1, *self.color[:3], 0.0)
+        cr.set_source(fill)
         cr.fill()
         cr.set_line_width(2)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -179,6 +212,14 @@ class LineChart(Gtk.DrawingArea):
         cr.set_source_rgba(*self.color)
         cr.stroke()
         cr.restore()
+        # punto en el valor actual, con halo
+        x, y = pts[-1]
+        cr.arc(x, y, 6, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.color[:3], 0.2)
+        cr.fill()
+        cr.arc(x, y, 3, 0, 2 * math.pi)
+        cr.set_source_rgba(*self.color)
+        cr.fill()
 
 
 class FanCurveEditor(Gtk.DrawingArea):

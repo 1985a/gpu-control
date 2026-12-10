@@ -1,6 +1,6 @@
 # Paquete local: ejecuta `makepkg -si` dentro de esta carpeta.
 pkgname=gpu-control
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Monitor y control de GPUs NVIDIA al estilo GPU-Z, nativo Wayland (GTK4 + libadwaita, NVML)"
 arch=('any')

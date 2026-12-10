@@ -64,7 +64,11 @@ Probar sin tocar la tarjeta (3080 Ti simulada): `make mock`
 make test    # pruebas de la lógica (validación de perfiles, curva, backend simulado)
 make lint    # ruff, con la configuración de pyproject.toml
 make mock    # la interfaz con una RTX 3080 Ti simulada, sin tocar la tarjeta
+make icons   # regenera los iconos simbólicos de data/icons con tools/make-icons.py
 ```
+
+Los iconos de la interfaz (`gpuc-*-symbolic`) son SVG hechos solo con rellenos: GTK los
+recolorea según el estado (verde, ámbar, rojo) igual que los de Adwaita.
 
 La parte que corre como root (`helper.py` y `daemon.py`) valida todo lo que recibe contra
 los límites reales de NVML y nunca ejecuta nada a través de una shell.

@@ -107,5 +107,24 @@ class MockBackendTest(unittest.TestCase):
         self.assertIsNotNone(sample.temp)
 
 
+class TempLevelTest(unittest.TestCase):
+    """Color del medidor e insignia de temperatura (solo presentación)."""
+
+    def setUp(self):
+        try:
+            from gpucontrol.app import temp_level
+        except (ImportError, ValueError) as e:  # sin GTK 4 / libadwaita instalados
+            self.skipTest(f"GTK no disponible: {e}")
+        self.level = temp_level
+
+    def test_niveles(self):
+        self.assertEqual(self.level(None, 90), "")
+        self.assertEqual(self.level(70, None), "")
+        self.assertEqual(self.level(79, 90), "")
+        self.assertEqual(self.level(80, 90), "warn")
+        self.assertEqual(self.level(89, 90), "warn")
+        self.assertEqual(self.level(90, 90), "fail")
+
+
 if __name__ == "__main__":
     unittest.main()
