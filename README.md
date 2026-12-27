@@ -9,6 +9,8 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 |---|---|
 | ![Sensores](docs/capturas/sensores.png) | ![Control y OC](docs/capturas/control.png) |
 | **Sensores**: historial de 1, 5 y 30 min | **Control y OC**: potencia, offsets y curva del ventilador |
+| ![Monitores](docs/capturas/monitores.png) | |
+| **Monitores**: resolución y frecuencia | |
 
 ## Qué hace
 
@@ -20,6 +22,9 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 - **Control y OC**: límite de potencia, offset de núcleo y memoria, ventilador automático, fijo
   o con curva editable (arrastrar puntos, doble clic agrega, clic derecho quita) con histéresis.
   Perfiles guardables y opción de aplicarlos al iniciar el sistema.
+- **Monitores** (en Sway): resolución y frecuencia de cada monitor, solo con los modos que admite.
+  Si no confirmas en 15 segundos, vuelve al modo anterior. También muestra lo que aguanta cada uno:
+  resolución nativa, todas sus frecuencias, HDR, sincronización adaptativa, color y tamaño.
 - **Procesos**: qué programas usan la GPU y cuánta VRAM.
 
 ## Cómo funciona
@@ -33,6 +38,25 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 Al detener el servicio los ventiladores vuelven al control automático del driver, también si se
 detiene por un error o si deja de poder leer la temperatura. La potencia y los offsets se quedan
 como estén hasta **Restablecer de fábrica** o reiniciar el equipo.
+
+### Monitores
+
+La página «Monitores» habla con sway por su socket y no necesita contraseña. Al cambiar un monitor corre los que
+tiene a la derecha o debajo, para que no se solapen ni quede un hueco. Lo que confirmas se guarda en
+`~/.config/gpu-control/monitores.conf`, por marca, modelo y serie: da igual en qué conector esté cada
+uno. Para que se aplique al iniciar sesión, la primera vez ofrece añadir esta línea al final de tu
+configuración de sway:
+
+```
+include ~/.config/gpu-control/monitores.conf
+```
+
+Si un monitor no está como debería (por ejemplo, porque se cambió el cable de puerto), la página lo avisa y
+**Corregir** lo arregla. Cuando no toma el modo, le corta la señal un momento y después prueba frecuencias más
+bajas; si aun así no lo consigue, vuelve a como estaba y explica la causa probable y qué hacer, de menos a más
+molesto: cable, monitor, cerrar la sesión o reiniciar el equipo.
+
+En KDE Plasma, GNOME y otros escritorios usa sus propios ajustes de pantalla.
 
 ## Instalar (Arch)
 

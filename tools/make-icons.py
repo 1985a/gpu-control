@@ -233,6 +233,11 @@ def graphics():
                poly((15, 5.8), (8.7, 9.4), (8.7, 15.4), (15, 11.8)))
 
 
+def monitor():
+    return svg((rrect(0.8, 1.8, 14.4, 9.8, 1.6) + rrect(2.4, 3.4, 11.2, 6.6, 0.5), "evenodd"),
+               rect(7, 11.4, 2, 2), rrect(4.4, 13, 7.2, 1.5, 0.75))
+
+
 ICONS = {
     "gpuc-chip": chip, "gpuc-sensors": pulse, "gpuc-control": sliders, "gpuc-processes": processes,
     "gpuc-temp": thermometer, "gpuc-util": gauge, "gpuc-vram": memory, "gpuc-power": bolt, "gpuc-fan": fan,
@@ -240,7 +245,7 @@ ICONS = {
     "gpuc-pstate": layers, "gpuc-ok": ok, "gpuc-warn": warn, "gpuc-fail": fail, "gpuc-idle": moon,
     "gpuc-curve": curve, "gpuc-fixed": fixed, "gpuc-reset": reset, "gpuc-boot": power, "gpuc-live": live,
     "gpuc-record": record, "gpuc-copy": copy, "gpuc-export": export, "gpuc-save": save, "gpuc-trash": trash,
-    "gpuc-compute": compute, "gpuc-graphics": graphics,
+    "gpuc-compute": compute, "gpuc-graphics": graphics, "gpuc-monitor": monitor,
 }
 
 

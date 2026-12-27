@@ -23,6 +23,7 @@ from .common import fmt, hb_chip, icon, label, set_hb_chip, temp_level
 from .csvlog import CsvLog
 from .page_control import ControlPage
 from .page_processes import ProcessesPage
+from .page_screens import ScreensPage
 from .page_sensors import SAMPLE_MS, History, SensorsPage
 from .page_summary import SummaryPage
 from .profile import gpu_status
@@ -52,6 +53,7 @@ class MainWindow(Adw.ApplicationWindow):
     PAGES = (("summary", "Resumen", "gpuc-chip-symbolic"),
              ("sensors", "Sensores", "gpuc-sensors-symbolic"),
              ("control", "Control y OC", "gpuc-control-symbolic"),
+             ("screens", "Monitores", "gpuc-monitor-symbolic"),
              ("procs", "Procesos", "gpuc-processes-symbolic"))
 
     def __init__(self, app, backend):
@@ -172,9 +174,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.summary = SummaryPage(self)
         self.sensors = SensorsPage(self)
         self.control = ControlPage(self)
+        self.screens = ScreensPage(self)
         self.procs = ProcessesPage(self)
         self.rows = []
-        pages = (self.summary, self.sensors, self.control, self.procs)
+        pages = (self.summary, self.sensors, self.control, self.screens, self.procs)
         for (key, text, icon_name), page in zip(self.PAGES, pages, strict=True):
             self.stack.add_named(page, key)
             self.rows.append(self._side_row(key, text, icon_name))
@@ -265,6 +268,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.sensors.update(x)
         elif page == "control":
             self.control.update(x)
+        elif page == "screens":
+            self.screens.update()
         elif page == "procs":
             self.procs.update()
         if self.csv:
@@ -392,6 +397,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_close(self, *_):
         GLib.source_remove(self._timer)
+        self.screens.revert_now()
         if self.csv:
             with contextlib.suppress(OSError):
                 self.csv.close()

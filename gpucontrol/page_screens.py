@@ -1,0 +1,420 @@
+"""Página «Monitores»: resolución y frecuencia de cada monitor conectado."""
+from __future__ import annotations
+
+import threading
+import time
+from typing import TYPE_CHECKING
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk, Pango
+
+from .common import badge, clear, icon, icon_button, icon_pill, label, page_box, page_header
+from .screen_help import Problem, apply_or_recover, diagnose, explain, missing
+from .screens import Screen, ScreenError, include_line, open_screens, rearrange
+
+if TYPE_CHECKING:
+    from .app import MainWindow
+
+CONFIRM_SECONDS = 15
+
+
+def steps_text(steps) -> str:
+    return "\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1))
+
+
+def notice(problem: Problem, on_fix=None) -> Gtk.Box:
+    """Aviso con la causa, los pasos si los hay y el botón que lo corrige."""
+    box = Gtk.Box(spacing=12, css_classes=["limiter", "warn"])
+    box.append(icon("gpuc-warn-symbolic", 18, ["warn-text"]))
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
+    col.append(label(problem.title, ["limiter-title"], wrap=True))
+    col.append(label(problem.detail, ["tile-sub"], wrap=True))
+    if problem.steps:
+        col.append(label("Prueba en este orden:\n" + steps_text(problem.steps), ["tile-title"], wrap=True))
+    box.append(col)
+    if problem.fix and on_fix:
+        button = icon_button("Corregir", "gpuc-reset-symbolic", ["big-button", "suggested-action"],
+                             valign=Gtk.Align.CENTER, tooltip_text=f"Poner {problem.fix}")
+        button.connect("clicked", lambda *_: on_fix(problem.fix))
+        box.append(button)
+        box.fix_button = button
+    return box
+
+
+def features(screen: Screen) -> list[tuple[str, str]]:
+    """Lo que admite el monitor, según él mismo. Solo lo que se sabe."""
+    rows, e = [], screen.edid
+    if e and e.native:
+        rows.append(("Resolución nativa", f"{e.native[0]}×{e.native[1]}"))
+    if e and e.hz_min and e.hz_max:
+        rows.append(("Rango de frecuencia", f"{e.hz_min}–{e.hz_max} Hz"))
+    for name, value in (("VRR", screen.vrr), ("HDR", screen.hdr)):
+        if value is not None:
+            rows.append((name, "Sí" if value else "No"))
+    if e and e.bits:
+        rows.append(("Color", f"{e.bits} bits"))
+    if e and e.inches:
+        rows.append(("Tamaño", f"{e.inches:g}″".replace(".", ",")))
+    if e and e.year:
+        rows.append(("Fabricado", str(e.year)))
+    return rows
+
+
+def features_view(screen: Screen) -> Gtk.Expander:
+    """Características y todas las resoluciones con sus frecuencias, plegadas."""
+    cols = Gtk.Box(spacing=28, margin_top=10)
+    for title, rows in (("Características", features(screen)),
+                        ("Resoluciones y frecuencias (Hz)",
+                         [(f"{w}×{h}", " · ".join(m.rate.removesuffix(" Hz") for m in screen.rates((w, h))))
+                          for w, h in screen.sizes()])):
+        if not rows:
+            continue
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        col.append(label(title, ["tile-title"]))
+        long = max(len(value) for _key, value in rows) > 44   # muchas frecuencias: en varias líneas
+        grid = Gtk.Grid(column_spacing=16, row_spacing=4)
+        for i, (key, value) in enumerate(rows):
+            grid.attach(label(key, ["spec-key"], yalign=0), 0, i, 1, 1)
+            grid.attach(label(value, ["mono"], wrap=long, width_chars=36 if long else -1), 1, i, 1, 1)
+        col.append(grid)
+        cols.append(col)
+    return Gtk.Expander(label="Qué admite este monitor", child=cols)
+
+
+class ScreenPanel(Gtk.Box):
+    """Un monitor: qué usa ahora y qué puede usar."""
+
+    def __init__(self, screen: Screen, problem: Problem | None, on_apply, opened: set[str]):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, css_classes=["panel"])
+        self.screen = screen
+        head = Gtk.Box(spacing=14)
+        head.append(badge("gpuc-monitor-symbolic", "accent" if screen.active else "", 18))
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
+        col.append(label(screen.title, ["section-title"], ellipsize=Pango.EllipsizeMode.END))
+        now = f"Ahora: {screen.mode}" if screen.mode else "Apagado"
+        col.append(label(f"{screen.name} · {now}", ["tile-title"]))
+        head.append(col)
+        best = screen.best()
+        if screen.mode and best:
+            at_best = screen.mode == best
+            head.append(icon_pill("gpuc-ok-symbolic" if at_best else "gpuc-util-symbolic",
+                                  "Al máximo" if at_best else f"Llega a {best}", "ok" if at_best else "blue"))
+        self.append(head)
+        self.notice = notice(problem, lambda mode: on_apply(screen, mode)) if problem else None
+        if self.notice:
+            self.append(self.notice)
+        if not screen.mode or not screen.modes:
+            return
+
+        self.sizes = screen.sizes()
+        row = Gtk.Box(spacing=12)
+        self.size_dd = self._dropdown(row, "Resolución", [f"{w}×{h}" for w, h in self.sizes])
+        self.rate_dd = self._dropdown(row, "Frecuencia", [])
+        row.append(Gtk.Box(hexpand=True))
+        self.button = icon_button("Aplicar", "gpuc-ok-symbolic", ["big-button", "suggested-action"],
+                                  valign=Gtk.Align.END)
+        self.button.connect("clicked", lambda *_: on_apply(screen, self.selected()))
+        row.append(self.button)
+        self.append(row)
+        self.details = features_view(screen)
+        self.details.set_expanded(screen.ident in opened)
+        self.details.connect("notify::expanded", lambda e, _p: (opened.add if e.get_expanded() else opened.discard)(
+            screen.ident))
+        self.append(self.details)
+
+        if screen.mode.size in self.sizes:
+            self.size_dd.set_selected(self.sizes.index(screen.mode.size))
+        self._fill_rates()
+        self.size_dd.connect("notify::selected", lambda *_: self._fill_rates())
+        self.rate_dd.connect("notify::selected", lambda *_: self._update_button())
+
+    @staticmethod
+    def _dropdown(row: Gtk.Box, name: str, items: list[str]) -> Gtk.DropDown:
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        col.append(label(name, ["tile-title"]))
+        dd = Gtk.DropDown(model=Gtk.StringList.new(items))
+        dd.set_size_request(170, -1)
+        dd.update_property([Gtk.AccessibleProperty.LABEL], [name])
+        col.append(dd)
+        row.append(col)
+        return dd
+
+    def _fill_rates(self) -> None:
+        """Frecuencias de la resolución elegida; se marca la actual o, si cambia el tamaño, la más alta."""
+        self.rates = self.screen.rates(self.sizes[self.size_dd.get_selected()])
+        self.rate_dd.set_model(Gtk.StringList.new([m.rate for m in self.rates]))
+        self.rate_dd.set_selected(self.rates.index(self.screen.mode) if self.screen.mode in self.rates else 0)
+        self._update_button()
+
+    def selected(self):
+        i = self.rate_dd.get_selected()
+        return self.rates[i] if i < len(self.rates) else None
+
+    def _update_button(self) -> None:
+        self.button.set_sensitive(self.selected() not in (None, self.screen.mode))
+
+
+class ScreensPage(Gtk.ScrolledWindow):
+    def __init__(self, win: MainWindow):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.win = win
+        self.backend = open_screens(win.backend.mock)
+        self._shown = None   # (monitores, contexto, sin arrancar) de lo que está dibujado
+        self._missing = frozenset()
+        self._opened: set[str] = set()   # monitores con las características desplegadas
+        self._last = 0.0
+        self._busy = False
+        self._undo: list[Screen] | None = None   # disposición a la que volver mientras no se confirme
+        self._applied: list[Screen] = []         # la conseguida, que se guarda al confirmar
+        self._countdown = 0
+        root = page_box()
+        self.set_child(root)
+        root.append(page_header("Monitores", "Resolución y frecuencia de cada monitor conectado",
+                                "gpuc-monitor-symbolic"))
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        root.append(self.list)
+        foot = Gtk.Box(spacing=12)
+        self.note = label("", ["small-dim"], wrap=True, hexpand=True, valign=Gtk.Align.CENTER)
+        foot.append(self.note)
+        self.forget_btn = icon_button("Olvidar lo guardado", "gpuc-trash-symbolic", valign=Gtk.Align.CENTER,
+                                      visible=False)
+        self.forget_btn.connect("clicked", lambda *_: self._forget())
+        foot.append(self.forget_btn)
+        root.append(foot)
+        if self.backend is None:
+            self._show_empty("Aquí solo se pueden cambiar los monitores en Sway.",
+                             "En otros escritorios, como KDE Plasma o GNOME, usa sus propios ajustes de pantalla.")
+
+    def _show_empty(self, title: str, detail: str) -> None:
+        clear(self.list)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["panel"])
+        box.append(icon("gpuc-monitor-symbolic", 40, ["empty-icon"]))
+        box.append(label(title, ["tile-sub"], xalign=0.5, wrap=True))
+        box.append(label(detail, ["small-dim"], xalign=0.5, wrap=True))
+        self.list.append(box)
+
+    def update(self, force=False) -> None:
+        """Relee los monitores; solo redibuja si algo cambió, para no perder lo que se está eligiendo."""
+        now = time.monotonic()
+        if self.backend is None or self._busy or self._undo or (now - self._last < 2 and not force):
+            return
+        self._last = now
+        try:
+            screens = self.backend.screens()
+            context = self.backend.context()
+        except ScreenError as e:
+            if self._shown is not None or force:
+                self._shown = None
+                self._show_empty("No se pudieron leer los monitores.", str(e))
+            return
+        absent = context.plugged - {s.name for s in screens}
+        # al cambiar de modo un monitor se desconecta un instante: solo cuenta si falta dos veces seguidas
+        gone, self._missing = absent & self._missing, absent
+        state = (screens, context, gone)
+        if state == self._shown and not force:
+            return
+        self._shown = state
+        clear(self.list)
+        for s in screens:
+            self.list.append(ScreenPanel(s, diagnose(s, context), self._apply, self._opened))
+        for name in sorted(gone):
+            self.list.append(notice(missing(name)))
+        self._update_note()
+
+    def _update_note(self) -> None:
+        saved = self.backend.saved()
+        self.forget_btn.set_visible(saved)
+        try:
+            included = self.backend.is_included()
+        except ScreenError:
+            included = False
+        if not saved:
+            text = "Al confirmar un cambio se guarda para la próxima sesión. No hace falta contraseña."
+        elif included:
+            text = "Hay una disposición guardada: se aplica al iniciar sesión, aunque cambies los cables de sitio."
+        else:
+            text = ("La disposición guardada no se aplicará al iniciar sesión hasta que añadas esta línea al final "
+                    f"de tu configuración de sway: {include_line()}")
+        self.note.set_label(text)
+
+    # --- cambiar, confirmar o deshacer ---
+    def _run(self, work, done) -> None:
+        """Ejecuta `work` sin congelar la ventana y llama a done(error o None)."""
+        self._busy = True
+        self.list.set_sensitive(False)
+
+        def finish(error):
+            self._busy = False
+            self.list.set_sensitive(True)
+            done(error)
+            return False
+
+        def thread():
+            error = None
+            try:
+                work()
+            except ScreenError as e:
+                error = e
+            except Exception as e:   # si no, la página se quedaría esperando para siempre
+                error = ScreenError(f"{e.__class__.__name__}: {e}")
+            GLib.idle_add(finish, error)
+
+        threading.Thread(target=thread, daemon=True).start()
+
+    def _apply(self, screen: Screen, mode) -> None:
+        if self._busy or self._undo or mode is None:
+            return
+        try:
+            before = self.backend.screens()   # recién leído: puede haber cambiado algo desde que se dibujó
+        except ScreenError as e:
+            self.win.toast(f"No se cambió: {e}")
+            return
+        if not any(s.name == screen.name and s.mode and mode in s.modes for s in before):
+            self.update(force=True)
+            self.win.toast("Ese monitor ya no está disponible")
+            return
+        after = rearrange(before, screen.name, mode)
+        self._undo = before
+        self.note.set_label(f"Cambiando {screen.title} a {mode}… Las pantallas pueden quedarse en negro unos segundos.")
+
+        def work():
+            self._applied = apply_or_recover(self.backend, after, screen.name)
+
+        def done(error):
+            if error:
+                self._revert(None, lambda: self._explain(screen, mode, error))
+            elif self._undo:
+                got = next(s.mode for s in self._applied if s.name == screen.name)
+                self._ask(f"{screen.title}: {got}" + ("" if got == mode else f"\n\nNo aceptó {mode}, así que se "
+                          "bajó la frecuencia. Puede ser el cable o el puerto."))
+
+        self._run(work, done)
+
+    def _explain(self, screen: Screen, mode, error: ScreenError) -> None:
+        cause, steps = explain(error)
+        dialog = Adw.AlertDialog(heading=f"No se consiguió {mode}",
+                                 body=f"{screen.title} ({screen.name}). {cause}", prefer_wide_layout=True)
+        help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        help_box.append(label("Prueba en este orden:", ["limiter-title"]))
+        help_box.append(label(steps_text(steps), wrap=True))
+        help_box.append(label(f"Detalle: {error}", ["small-dim"], wrap=True))
+        dialog.set_extra_child(help_box)
+        dialog.add_response("close", "Cerrar")
+        dialog.add_response("retry", "Volver a intentarlo")
+        dialog.set_response_appearance("retry", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("close")
+        dialog.connect("response", lambda _d, response: response == "retry" and self._apply(screen, mode))
+        dialog.present(self.win)
+
+    def _ask(self, what: str) -> None:
+        dialog = Adw.AlertDialog(heading="¿Se ve bien?")
+        dialog.add_response("revert", "Volver a como estaba")
+        dialog.add_response("keep", "Conservar")
+        dialog.set_response_appearance("keep", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("revert")
+        dialog.set_close_response("revert")   # Escape, o cerrar el diálogo, también deshace
+        left = CONFIRM_SECONDS
+
+        def show():
+            dialog.set_body(f"{what}\n\nSi no respondes, se deshace en {left} s.")
+
+        def tick():
+            nonlocal left
+            left -= 1
+            if left > 0:
+                show()
+                return True
+            self._countdown = 0
+            dialog.close()
+            return False
+
+        def answered(_dialog, response):
+            if self._countdown:
+                GLib.source_remove(self._countdown)
+                self._countdown = 0
+            if response == "keep":
+                self._keep()
+            else:
+                self._revert("Se volvió al modo anterior")
+
+        show()
+        self._countdown = GLib.timeout_add_seconds(1, tick)
+        dialog.connect("response", answered)
+        dialog.present(self.win)
+
+    def _revert(self, message: str | None, then=None) -> None:
+        if not self._undo:
+            return
+        before, self._undo = self._undo, None
+
+        def done(error):
+            self.update(force=True)
+            if error:
+                self.win.toast(f"No se pudo deshacer: {error}")
+            elif message:
+                self.win.toast(message)
+            if then:
+                then()
+
+        self._run(lambda: self.backend.apply(before), done)
+
+    def revert_now(self) -> None:
+        """Al cerrar la ventana sin haber confirmado."""
+        if self._undo:
+            before, self._undo = self._undo, None
+            try:
+                self.backend.apply(before)
+            except ScreenError as e:
+                print(f"No se pudo deshacer el cambio de monitor: {e}")
+
+    def _keep(self) -> None:
+        if not self._undo:
+            return
+        self._undo = None
+        try:
+            self.backend.save(self._applied)
+            included = self.backend.is_included()
+        except (OSError, ScreenError) as e:
+            self.win.toast(f"Cambiado, pero no se pudo guardar: {e}")
+            self.update(force=True)
+            return
+        self.update(force=True)
+        if included:
+            self.win.toast("Cambiado y guardado")
+        else:
+            self._offer_include()
+
+    def _offer_include(self) -> None:
+        dialog = Adw.AlertDialog(
+            heading="¿Mantenerlo en las próximas sesiones?",
+            body="Para eso hay que añadir esta línea, una sola vez, al final de tu configuración de sway:"
+                 f"\n\n{include_line()}")
+        dialog.add_response("no", "Solo esta sesión")
+        dialog.add_response("add", "Añadir la línea")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        dialog.set_close_response("no")
+
+        def answered(_dialog, response):
+            if response != "add":
+                return
+            try:
+                self.win.toast(f"Línea añadida en {self.backend.add_include()}")
+            except ScreenError as e:
+                self.win.toast(str(e))
+            self._update_note()
+
+        dialog.connect("response", answered)
+        dialog.present(self.win)
+
+    def _forget(self) -> None:
+        try:
+            self.backend.forget()
+        except OSError as e:
+            self.win.toast(f"No se pudo borrar lo guardado: {e.strerror}")
+            return
+        self.update(force=True)
+        self.win.toast("Olvidado: la próxima sesión usará tu configuración de sway")
