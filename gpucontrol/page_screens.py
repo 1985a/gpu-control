@@ -99,9 +99,10 @@ class ScreenPanel(Gtk.Box):
         head.append(col)
         best = screen.best()
         if screen.mode and best:
-            at_best = screen.mode == best
+            top = screen.withheld() or best
+            at_best = screen.mode == top
             head.append(icon_pill("gpuc-ok-symbolic" if at_best else "gpuc-util-symbolic",
-                                  "Al máximo" if at_best else f"Llega a {best}", "ok" if at_best else "blue"))
+                                  "Al máximo" if at_best else f"Llega a {top}", "ok" if at_best else "blue"))
         self.append(head)
         self.notice = notice(problem, lambda mode: on_apply(screen, mode)) if problem else None
         if self.notice:

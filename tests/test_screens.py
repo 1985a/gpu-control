@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -273,6 +274,10 @@ G5 = ("00ffffffffffff004c2d0c753436543018230104b54628783be905a8554aa7270b5054bfe
       "000000ff0000000000000000000000000000")
 
 
+# Su extensión DisplayID: 1440p a 179,95 Hz y 1080p a 179,91 Hz solo aparecen aquí
+G5_DISPLAYID = "7012790300030128e0130184ff0959000c801f009f05280002000400ee9c00047f0759000c801f0037041e000200090"
+
+
 def block(text):
     data = bytes.fromhex(text)[:126] + b"\0"
     return data + bytes([-sum(data) % 256])
@@ -280,8 +285,33 @@ def block(text):
 
 class EdidTest(unittest.TestCase):
     def test_real_monitors(self):
-        self.assertEqual(parse_edid(bytes.fromhex(VX2757)), Edid((1920, 1080), 48, 76, 27.0, 8, 2017))
-        self.assertEqual(parse_edid(block(G5)), Edid((2560, 1440), 48, 180, 31.6, 10, 2025))
+        self.assertEqual(parse_edid(bytes.fromhex(VX2757)), Edid((1920, 1080), 48, 76, 27.0, 8, 2017,
+                                                               ((1920, 1080, 60000), (1920, 1080, 74924))))
+        self.assertEqual(parse_edid(block(G5)), Edid((2560, 1440), 48, 180, 31.6, 10, 2025, ((2560, 1440, 164983),)))
+
+    def test_modes_in_extensions(self):
+        extension = bytes.fromhex(G5_DISPLAYID + "0").ljust(127, b"\0")
+        extension += bytes([-sum(extension) % 256])
+        modes = parse_edid(block(G5) + extension).modes
+        self.assertEqual(modes, ((1920, 1080, 179906), (2560, 1440, 164983), (2560, 1440, 179952)))
+        damaged = extension[:20] + b"\x55" + extension[21:]
+        self.assertEqual(parse_edid(block(G5) + damaged).modes, ((2560, 1440, 164983),))
+        for size in (1, 40, 127):   # a medias
+            self.assertEqual(parse_edid(block(G5) + extension[:size]).modes, ((2560, 1440, 164983),))
+
+    def test_says_when_the_fastest_mode_is_withheld(self):
+        slow, fast = Mode(2560, 1440, 119998), Mode(2560, 1440, 179952)
+        edid = Edid(native=(2560, 1440), modes=((2560, 1440, 179952),))
+        g5 = Screen("A", "A", "A", mode=slow, modes=(FHD, slow), edid=edid)
+        self.assertEqual(g5.withheld(), fast)
+        for ctx in (Context(), Context(saved={"A": slow})):   # también si lo guardado se cumple
+            problem = diagnose(g5, ctx)
+            self.assertIn("179,95 Hz", problem.title)
+            self.assertIsNone(problem.fix)
+            self.assertTrue(problem.steps)
+        offered = replace(g5, modes=(FHD, slow, Mode(2560, 1440, 179951)))
+        self.assertIsNone(offered.withheld())
+        self.assertIsNone(replace(g5, edid=None).withheld())
 
     def test_above_255_hz(self):
         data = bytearray(bytes.fromhex(VX2757))

@@ -95,6 +95,18 @@ class Screen:
         rates = self.rates(native) if native else []
         return rates[0] if rates else max(self.modes, key=lambda m: (m.width * m.height, m.mhz), default=None)
 
+    def withheld(self) -> Mode | None:
+        """El modo más rápido que el monitor declara en su resolución nativa, si ahora no se ofrece: la
+        tarjeta esconde los que cree que no caben por el cable."""
+        best = self.best()
+        if not (self.edid and best):
+            return None
+        size = self.edid.native or best.size
+        top = max((Mode(*m) for m in self.edid.modes if m[:2] == size), key=lambda m: m.mhz, default=None)
+        if top is None or any(m.mhz > top.mhz - 1000 for m in self.rates(size)):
+            return None
+        return top
+
     def with_mode(self, mode: Mode) -> Screen:
         w, h = mode.size[::-1] if self.rotated else mode.size
         return replace(self, mode=mode, width=int(w / self.scale), height=int(h / self.scale))

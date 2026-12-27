@@ -11,6 +11,8 @@ CABLE = "Desconecta y vuelve a conectar el cable en los dos extremos, hasta que 
 PORT = "Prueba otro puerto de la tarjeta gráfica u otro cable (DisplayPort 1.4 o HDMI 2.1 para frecuencias altas)."
 SESSION = "Cierra la sesión y vuelve a entrar."
 COMPUTER = "Reinicia el equipo completo."
+RELINK = ("Apaga el equipo completo y desenchufa el monitor de la corriente 10 segundos. Enciende primero el monitor.",
+          CABLE, PORT)
 LOWER = "Prueba la misma resolución con una frecuencia más baja."
 BASIC_WIDTH = 1280   # por debajo solo hay modos de emergencia: el monitor no se identificó bien
 
@@ -29,6 +31,17 @@ def supports(screen: Screen, wanted: tuple[int, int, float]) -> bool:
 
 
 def diagnose(screen: Screen, ctx: Context) -> Problem | None:
+    """Lo primero que haya que arreglar."""
+    problem = _wrong_mode(screen, ctx)
+    top = screen.withheld() if screen.active and screen.mode else None
+    if problem or top is None:
+        return problem
+    return Problem(f"El monitor llega a {top}, pero ahora no se puede elegir",
+                   "La tarjeta gráfica no lo ofrece: la conexión con el monitor arrancó a menos velocidad de la "
+                   "que admite, o el cable o el puerto no dan para más.", steps=RELINK)
+
+
+def _wrong_mode(screen: Screen, ctx: Context) -> Problem | None:
     if not screen.active or screen.mode is None:
         return None
     best = screen.best()
