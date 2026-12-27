@@ -30,7 +30,9 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 | `gpu-control-helper` | root vía `pkexec` | Valida el perfil contra los límites reales y lo guarda en `/etc/gpu-control/active.json` |
 | `gpu-control.service` | root (systemd) | Aplica potencia/offsets y mantiene la curva del ventilador cada segundo |
 
-Al detener el servicio, los ventiladores vuelven al control automático del driver.
+Al detener el servicio los ventiladores vuelven al control automático del driver, también si se
+detiene por un error o si deja de poder leer la temperatura. La potencia y los offsets se quedan
+como estén hasta **Restablecer de fábrica** o reiniciar el equipo.
 
 ## Instalar (Arch)
 
@@ -61,11 +63,14 @@ Probar sin tocar la tarjeta (3080 Ti simulada): `make mock`
 ## Desarrollo
 
 ```bash
-make test    # pruebas de la lógica (validación de perfiles, curva, backend simulado)
+make test    # pruebas con una tarjeta simulada (perfiles, curva, servicio, helper, datos dañados)
 make lint    # ruff, con la configuración de pyproject.toml
 make mock    # la interfaz con una RTX 3080 Ti simulada, sin tocar la tarjeta
 make icons   # regenera los iconos simbólicos de data/icons con tools/make-icons.py
 ```
+
+La ventana (`app.py`) tiene un módulo por página (`page_*.py`), las piezas comunes en `common.py`
+y los estilos en `style.py`. Se adapta desde 880 px de ancho.
 
 Los iconos de la interfaz (`gpuc-*-symbolic`) son SVG hechos solo con rellenos: GTK los
 recolorea según el estado (verde, ámbar, rojo) igual que los de Adwaita.

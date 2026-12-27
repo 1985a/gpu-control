@@ -31,7 +31,7 @@ run:
 mock:
 	GPU_CONTROL_MOCK=1 ./bin/gpu-control
 
-# Pruebas de la lógica pura (sin GPU ni GTK)
+# Pruebas con una tarjeta simulada (sin GPU ni root)
 test:
 	python3 -m unittest discover -s tests -v
 
