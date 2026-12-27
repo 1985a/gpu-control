@@ -1,11 +1,12 @@
 """Perfiles de ajuste y curva de ventilador. Compartido por la interfaz, el helper y el servicio."""
 from __future__ import annotations
 
+import contextlib
 import json
-import math
 import os
-from itertools import pairwise
+import shutil
 from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 
 SYSTEM_DIR = "/etc/gpu-control"
 ACTIVE_FILE = f"{SYSTEM_DIR}/active.json"
@@ -15,6 +16,9 @@ USER_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/
 USER_PROFILES = os.path.join(USER_DIR, "profiles.json")
 
 FAN_MODES = ("auto", "curve", "fixed")
+INT_FIELDS = ("core_offset", "mem_offset", "fan_fixed", "hysteresis")
+MAX_POWER = 5000            # W: tope de cordura cuando NVML no da el rango
+ANY_OFFSET = (-10000, 10000)  # MHz: para perfiles guardados, que aún no se comparan con una tarjeta
 DEFAULT_CURVE = [(30, 30), (50, 40), (65, 55), (75, 75), (83, 100)]
 
 
@@ -37,13 +41,23 @@ class Profile:
 
     @classmethod
     def from_dict(cls, d: dict) -> Profile:
+        """Lanza ValueError o TypeError si los datos no tienen forma de perfil."""
+        if not isinstance(d, dict):
+            raise TypeError("el perfil no es un objeto")
         p = cls()
         for k in ("name", "power_limit", "core_offset", "mem_offset", "fan_mode",
                   "fan_fixed", "hysteresis", "apply_on_boot"):
             if k in d:
                 setattr(p, k, d[k])
+        for k in INT_FIELDS:   # JSON admite 100.0; NVML solo enteros
+            v = getattr(p, k)
+            if isinstance(v, float) and v.is_integer():
+                setattr(p, k, int(v))
         if "fan_curve" in d:
-            p.fan_curve = [(int(t), int(v)) for t, v in d["fan_curve"]]
+            try:
+                p.fan_curve = [(int(t), int(v)) for t, v in d["fan_curve"]]
+            except OverflowError:
+                raise ValueError("curva con valores infinitos") from None
         return p
 
 
@@ -53,12 +67,12 @@ class ValidationError(ValueError):
 
 def validate(p: Profile, power_range=None, core_range=None, mem_range=None) -> Profile:
     """Revisa tipos y rangos. Los rangos (min, max) vienen de NVML cuando se conocen."""
-    if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40):
+    if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40) or not p.name.isprintable():
         raise ValidationError("Nombre de perfil inválido")
     if p.power_limit is not None:
-        # bool es subclase de int y NaN/inf pasarían cualquier comparación de rango ausente
+        # bool es subclase de int; NaN e infinito no cumplen la comparación
         if (not isinstance(p.power_limit, (int, float)) or isinstance(p.power_limit, bool)
-                or not math.isfinite(p.power_limit) or p.power_limit <= 0):
+                or not (0 < p.power_limit <= MAX_POWER)):
             raise ValidationError("Límite de potencia inválido")
         if power_range and not (power_range[0] - 0.5 <= p.power_limit <= power_range[1] + 0.5):
             raise ValidationError(f"Potencia fuera de rango ({power_range[0]:.0f}–{power_range[1]:.0f} W)")
@@ -71,9 +85,9 @@ def validate(p: Profile, power_range=None, core_range=None, mem_range=None) -> P
             raise ValidationError(f"Offset de {label} demasiado grande")
     if p.fan_mode not in FAN_MODES:
         raise ValidationError("Modo de ventilador inválido")
-    if not isinstance(p.fan_fixed, int) or not (0 <= p.fan_fixed <= 100):
+    if not isinstance(p.fan_fixed, int) or isinstance(p.fan_fixed, bool) or not (0 <= p.fan_fixed <= 100):
         raise ValidationError("Velocidad fija inválida")
-    if not isinstance(p.hysteresis, int) or not (0 <= p.hysteresis <= 15):
+    if not isinstance(p.hysteresis, int) or isinstance(p.hysteresis, bool) or not (0 <= p.hysteresis <= 15):
         raise ValidationError("Histéresis inválida (0–15 °C)")
     if not (2 <= len(p.fan_curve) <= 12):
         raise ValidationError("La curva necesita entre 2 y 12 puntos")
@@ -118,19 +132,47 @@ class FanController:
 
 
 # --- Archivos ------------------------------------------------------------
+def current_boot_id() -> str:
+    """Identificador de este arranque del sistema: distingue lo aplicado hoy de lo de otra sesión."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def default_profiles() -> list[Profile]:
+    return [
+        Profile(name="Silencioso", power_limit=None, fan_mode="curve",
+                fan_curve=[(35, 30), (55, 35), (70, 50), (80, 75), (86, 100)]),
+        Profile(name="Equilibrado", fan_mode="auto"),
+        Profile(name="Rendimiento", core_offset=100, mem_offset=500, fan_mode="curve",
+                fan_curve=[(30, 40), (50, 50), (65, 65), (75, 85), (80, 100)]),
+    ]
+
+
 def load_user_profiles() -> list[Profile]:
+    """Los perfiles guardados. Los dañados se omiten y el archivo original se conserva en .bak."""
+    profiles: list[Profile] = []
+    damaged = False
     try:
         with open(USER_PROFILES) as f:
             items = json.load(f)
-        return [Profile.from_dict(d) for d in items]
-    except (OSError, ValueError, TypeError):
-        return [
-            Profile(name="Silencioso", power_limit=None, fan_mode="curve",
-                    fan_curve=[(35, 30), (55, 35), (70, 50), (80, 75), (86, 100)]),
-            Profile(name="Equilibrado", fan_mode="auto"),
-            Profile(name="Rendimiento", core_offset=100, mem_offset=500, fan_mode="curve",
-                    fan_curve=[(30, 40), (50, 50), (65, 65), (75, 85), (80, 100)]),
-        ]
+        if not isinstance(items, list):
+            raise TypeError("se esperaba una lista")
+    except OSError:
+        return default_profiles()
+    except (ValueError, TypeError, RecursionError):
+        items, damaged = [], True
+    for d in items:
+        try:
+            profiles.append(validate(Profile.from_dict(d), None, ANY_OFFSET, ANY_OFFSET))
+        except (ValueError, TypeError):
+            damaged = True
+    if damaged:   # al guardar se reescribe el archivo y lo dañado se perdería
+        with contextlib.suppress(OSError):
+            shutil.copyfile(USER_PROFILES, USER_PROFILES + ".bak")
+    return profiles or (default_profiles() if damaged else [])
 
 
 def save_user_profiles(profiles: list[Profile]) -> None:
@@ -142,8 +184,15 @@ def save_user_profiles(profiles: list[Profile]) -> None:
 
 
 def read_status() -> dict:
+    """Lo que publicó el servicio al aplicar; {} si no está en marcha."""
     try:
         with open(STATUS_FILE) as f:
-            return json.load(f)
+            status = json.load(f)
     except (OSError, ValueError):
         return {}
+    return status if isinstance(status, dict) else {}
+
+
+def gpu_status(uuid: str) -> dict:
+    """Estado de una tarjeta: {"profile": nombre o None, "errors": [...]}; {} si no hay servicio."""
+    return read_status().get("gpus", {}).get(uuid) or {}

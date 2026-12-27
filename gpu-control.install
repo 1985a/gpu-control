@@ -5,6 +5,16 @@ post_install() {
   echo "   El servicio gpu-control.service lo activa la propia app al marcar 'Aplicar al iniciar'."
 }
 
+post_upgrade() {
+  # antes de reiniciar: si no, arrancaría con la unidad (y el aislamiento) de la versión anterior
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl try-restart gpu-control.service >/dev/null 2>&1 || true
+}
+
 pre_remove() {
+  # sin el programa no habría forma cómoda de deshacer el overclock que siga puesto
+  if systemctl is-active --quiet gpu-control.service; then
+    /usr/lib/gpu-control/gpu-control-helper reset >/dev/null 2>&1 || true
+  fi
   systemctl disable --now gpu-control.service >/dev/null 2>&1 || true
 }

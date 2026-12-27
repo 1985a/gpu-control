@@ -6,6 +6,8 @@ ConditionPathExists=/dev/nvidiactl
 [Service]
 Type=simple
 ExecStart=/usr/lib/gpu-control/gpu-control-daemon
+# Red de seguridad: si el proceso muere de golpe, los ventiladores vuelven al driver
+ExecStopPost=/usr/lib/gpu-control/gpu-control-daemon --release-fans
 Restart=on-failure
 RestartSec=5
 # Endurecimiento: solo necesita /dev/nvidia*, leer /etc/gpu-control y escribir /run/gpu-control
@@ -27,6 +29,11 @@ NoNewPrivileges=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX
+# El driver solo exige CAP_SYS_ADMIN para cambiar potencia, relojes y ventiladores
+CapabilityBoundingSet=CAP_SYS_ADMIN
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

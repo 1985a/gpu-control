@@ -1,7 +1,7 @@
 """Interfaz GTK4 + libadwaita. Solo Wayland: no se carga ni se usa nada de X11."""
 from __future__ import annotations
 
-import csv
+import contextlib
 import datetime as dt
 import json
 import os
@@ -20,9 +20,10 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import APP_ID, __version__
-from .backend import Sample, StaticInfo, open_backend
-from .profile import (ACTIVE_FILE, Profile, ValidationError, load_user_profiles,
-                      read_status, save_user_profiles, validate)
+from .backend import Sample, StaticInfo, open_backend, process_name
+from .csvlog import CsvLog
+from .profile import (ACTIVE_FILE, ANY_OFFSET, DEFAULT_CURVE, Profile, ValidationError, gpu_status,
+                      load_user_profiles, save_user_profiles, validate)
 from .widgets import (ACCENT, BLUE, ORANGE, PINK, VIOLET, FanCurveEditor, LineChart,
                       RingGauge)
 
@@ -280,12 +281,21 @@ def temp_level(temp, slowdown) -> str:
     return "warn" if temp >= slowdown - 10 else ""
 
 
-def proc_name(pid: int) -> str:
+def helper_result(status: int, out: str, err: str) -> tuple[str | None, list[str]]:
+    """Traduce lo que devolvió pkexec: (mensaje de error o None, ajustes que la tarjeta rechazó)."""
+    if status == 126:
+        return "Autenticación cancelada", []
+    if status == 127:
+        if "agent" in err:
+            return "No se puede pedir la contraseña: no hay ningún agente de polkit en marcha", []
+        return "Sin autorización para cambiar los ajustes", []
     try:
-        with open(f"/proc/{pid}/comm") as f:
-            return f.read().strip()
-    except OSError:
-        return "?"
+        result = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        result = {"error": err.strip() or "sin respuesta"}
+    if not result.get("ok"):
+        return f"No se aplicó: {result.get('error')}", []
+    return None, result.get("errors", [])
 
 
 class History:
@@ -739,6 +749,7 @@ class ControlPage(Gtk.ScrolledWindow):
     # --- límites y valores ---
     def set_limits(self, lim, sample: Sample | None):
         self.lim = lim
+        self.power_box.set_sensitive(lim.power_min is not None)
         if lim.power_min is not None:
             self.power_scale.set_range(lim.power_min, lim.power_max)
             self.power_scale.clear_marks()
@@ -747,38 +758,38 @@ class ControlPage(Gtk.ScrolledWindow):
                                           f"Fábrica {lim.power_default:.0f}")
             self.power_scale.set_value(sample.power_limit if sample and sample.power_limit
                                        else lim.power_default or lim.power_max)
-        else:
-            self.power_box.set_sensitive(False)
         for scale, rng, box in ((self.core_scale, lim.core_offset, self.core_box),
                                 (self.mem_scale, lim.mem_offset, self.mem_box)):
+            box.set_sensitive(rng is not None)
+            box.set_tooltip_text(None if rng else "No soportado por este driver o tarjeta")
             if rng:
                 cur, lo, hi = rng
                 scale.set_range(lo, hi)
                 scale.clear_marks()
                 scale.add_mark(0, Gtk.PositionType.BOTTOM, "0")
                 scale.set_value(cur)
-            else:
-                box.set_sensitive(False)
-                box.set_tooltip_text("No soportado por este driver o tarjeta")
         self.curve.fan_min = lim.fan_min
         self.fixed_scale.set_range(lim.fan_min, lim.fan_max)
         self._load_active()
 
     def _load_active(self):
+        """Muestra el último perfil de esta tarjeta y si de verdad está puesto."""
         try:
             with open(ACTIVE_FILE) as f:
-                data = json.load(f)
-            p = data.get("gpus", {}).get(self.win.static.uuid)
-            if p:
-                self.load_profile(Profile.from_dict(p), keep_hw=False)
-                self.status.set_label(f"Perfil aplicado: {p.get('name', '?')}")
-                return
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass
-        self.curve.set_points(self.profiles[0].fan_curve if self.profiles else [(30, 30), (80, 100)])
-        self.hyst.set_value(3)
+                entry = json.load(f)["gpus"][self.win.static.uuid]
+            prof = validate(Profile.from_dict(entry), None, ANY_OFFSET, ANY_OFFSET)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            curve = self.profiles[0].fan_curve if self.profiles else DEFAULT_CURVE
+            self.load_fan(Profile(fan_curve=curve))
+            self.status.set_label("")
+            return
+        self.load_profile(prof)
+        if gpu_status(self.win.static.uuid).get("profile"):
+            self.status.set_label(f"Perfil aplicado: {prof.name}")
+        else:   # p. ej. tras reiniciar el equipo sin «Aplicar al iniciar»
+            self.status.set_label(f"Último perfil: {prof.name} (ahora sin aplicar)")
 
-    def load_profile(self, p: Profile, keep_hw=False):
+    def load_profile(self, p: Profile):
         self._loading = True
         if p.power_limit is not None:
             self.power_scale.set_value(p.power_limit)
@@ -786,12 +797,15 @@ class ControlPage(Gtk.ScrolledWindow):
             self.power_scale.set_value(self.lim.power_default)
         self.core_scale.set_value(p.core_offset)
         self.mem_scale.set_value(p.mem_offset)
-        self.mode_btns.get(p.fan_mode, self.mode_btns["auto"]).set_active(True)
+        self.load_fan(p)
+        self._loading = False
+
+    def load_fan(self, p: Profile):
+        self.mode_btns[p.fan_mode].set_active(True)
         self.fixed_scale.set_value(p.fan_fixed)
         self.curve.set_points(p.fan_curve)
         self.hyst.set_value(p.hysteresis)
         self.boot_switch.set_active(p.apply_on_boot)
-        self._loading = False
 
     def current_profile(self, name: str | None = None) -> Profile:
         mode = next(k for k, b in self.mode_btns.items() if b.get_active())
@@ -833,7 +847,7 @@ class ControlPage(Gtk.ScrolledWindow):
         dialog.set_default_response("save")
 
         def done(d, response):
-            name = entry.get_text().strip()[:40]
+            name = "".join(c for c in entry.get_text() if c.isprintable()).strip()[:40]
             if response != "save" or not name:
                 return
             prof = self.current_profile(name)
@@ -843,9 +857,8 @@ class ControlPage(Gtk.ScrolledWindow):
                 idx = len(self.profiles) - 1
             else:
                 self.profiles[idx] = prof
-            save_user_profiles(self.profiles)
             self._refresh_profile_model(idx)
-            self.win.toast(f"Perfil «{name}» guardado")
+            self._store_profiles(f"Perfil «{name}» guardado")
 
         dialog.connect("response", done)
         dialog.present(self.win)
@@ -856,9 +869,16 @@ class ControlPage(Gtk.ScrolledWindow):
             self.win.toast("Elige un perfil guardado para eliminarlo")
             return
         name = self.profiles.pop(i).name
-        save_user_profiles(self.profiles)
         self._refresh_profile_model()
-        self.win.toast(f"Perfil «{name}» eliminado")
+        self._store_profiles(f"Perfil «{name}» eliminado")
+
+    def _store_profiles(self, ok_msg: str):
+        try:
+            save_user_profiles(self.profiles)
+        except OSError as e:
+            self.win.toast(f"No se pudieron guardar los perfiles: {e.strerror}")
+            return
+        self.win.toast(ok_msg)
 
     def _mode_changed(self, btn):
         if btn.get_active():
@@ -889,13 +909,10 @@ class ControlPage(Gtk.ScrolledWindow):
         self.load_profile(Profile(name="Fábrica", power_limit=lim.power_default, fan_mode="auto"))
         self.status.set_label("Valores de fábrica")
 
-    def show_errors(self):
-        st = read_status().get("gpus", {}).get(self.win.static.uuid)
-        if st and st.get("errors"):
-            self.status.set_label("Errores al aplicar: " + "; ".join(st["errors"]))
-            self.status.set_css_classes(["err-text"])
-        else:
-            self.status.set_css_classes(["small-dim"])
+    def show_errors(self, errors: list[str]):
+        if errors:
+            self.status.set_label("Errores al aplicar: " + "; ".join(errors))
+        self.status.set_css_classes(["err-text" if errors else "small-dim"])
 
     def update(self, x: Sample):
         fan = x.fan_percent[0] if x.fan_percent else None
@@ -973,7 +990,7 @@ class ProcessesPage(Gtk.ScrolledWindow):
             empty.append(label("Ningún proceso está usando la GPU.", ["tile-sub"], xalign=0.5))
             self.list.append(empty)
         for pid, mem, kind in procs:
-            self.list.append(self._row(str(pid), proc_name(pid), kind, f"{mem / 1048576:.0f} MB"))
+            self.list.append(self._row(str(pid), process_name(pid), kind, f"{mem / 1048576:.0f} MB"))
 
 
 # --- Ventana -------------------------------------------------------------
@@ -990,8 +1007,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.gpu_index = 0
         self.history = History()
         self.last_sample: Sample | None = None
-        self.csv_file = None
-        self.csv_writer = None
+        self.csv: CsvLog | None = None
+        self.helper_running = False
         self.session_start = time.monotonic()
 
         self.toasts = Adw.ToastOverlay()
@@ -1092,8 +1109,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.side_stats[key].set_label(text)
         level = temp_level(x.temp, self.static.temp_slowdown)
         set_hb_chip(self.temp_chip, text=fmt(x.temp, " °C"), kind=level or "ok")
-        self.rec_chip.set_visible(self.csv_writer is not None)
-        if self.csv_writer is not None:
+        self.rec_chip.set_visible(self.csv is not None)
+        if self.csv is not None:
             self.statusbar.add_css_class("recording")
         else:
             self.statusbar.remove_css_class("recording")
@@ -1106,11 +1123,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.summary.set_static(self.static)
         self._tick()
         self.control.set_limits(self.backend.limits(i), self.last_sample)
-        self.control.show_errors()
+        self.control.show_errors(gpu_status(self.static.uuid).get("errors", []))
 
     def _gpu_changed(self, dd, _pspec):
         i = dd.get_selected()
         if 0 <= i < self.backend.count() and i != self.gpu_index:
+            self.sensors.rec.set_active(False)   # no mezclar dos tarjetas en el mismo CSV
             self._load_gpu(i)
 
     def _tick(self):
@@ -1132,8 +1150,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.control.update(x)
         elif page == "procs":
             self.procs.update()
-        if self.csv_writer:
-            self._csv_row(x)
+        if self.csv:
+            self._record(x)
         s = self.static
         mode = "SIMULADO" if self.backend.mock else "NVML"
         set_hb_chip(self.live, text=f"{mode} · {SAMPLE_MS} ms", kind="violet" if self.backend.mock else "ok")
@@ -1142,37 +1160,35 @@ class MainWindow(Adw.ApplicationWindow):
         self.status_text.set_label(
             f"Wayland · NVML {s.nvml} · Driver {s.driver} · "
             f"{'Persistencia ON' if s.persistence else 'Persistencia OFF'}"
-            f"{' · ● grabando CSV' if self.csv_writer else ''}"
+            f"{' · ● grabando CSV' if self.csv else ''}"
             f"   ·   Sesión {up // 3600:02d}:{up % 3600 // 60:02d}:{up % 60:02d}")
         return True
 
     # --- CSV ---
     def toggle_csv(self, on: bool):
-        if on and not self.csv_writer:
+        if on and not self.csv:
             folder = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or GLib.get_home_dir()
-            path = os.path.join(folder, f"gpu-control-{dt.datetime.now():%Y%m%d-%H%M%S}.csv")
             try:
-                # se queda abierto mientras se graba; se cierra al parar o al salir (_on_close)
-                self.csv_file = open(path, "w", newline="")  # noqa: SIM115
+                self.csv = CsvLog(folder)
             except OSError as e:
                 self.toast(f"No se pudo crear el CSV: {e.strerror}")
+                self.sensors.rec.set_active(False)
                 return
-            self.csv_writer = csv.writer(self.csv_file)
-            self.csv_writer.writerow(["fecha", "temp_c", "uso_gpu_pct", "uso_mem_ctrl_pct", "vram_mb",
-                                      "potencia_w", "limite_w", "nucleo_mhz", "memoria_mhz", "video_mhz",
-                                      "ventilador_pct", "pstate", "limitado_por"])
-            self.toast(f"Grabando en {path}")
-        elif not on and self.csv_writer:
-            name = self.csv_file.name
-            self.csv_file.close()
-            self.csv_file = self.csv_writer = None
-            self.toast(f"CSV guardado: {name}")
+            self.toast(f"Grabando en {self.csv.path}")
+        elif not on and self.csv:
+            log, self.csv = self.csv, None
+            try:
+                log.close()
+            except OSError as e:
+                self.toast(f"CSV incompleto: {e.strerror}")
+                return
+            self.toast(f"CSV guardado: {log.path}")
 
-    def _csv_row(self, x: Sample):
-        self.csv_writer.writerow([dt.datetime.now().isoformat(timespec="milliseconds"), x.temp, x.gpu_util,
-                                  x.mem_ctrl_util, x.vram_used_mb, x.power, x.power_limit, x.clock_core,
-                                  x.clock_mem, x.clock_video, x.fan_percent[0] if x.fan_percent else "",
-                                  x.pstate, "|".join(x.reasons)])
+    def _record(self, x: Sample):
+        try:
+            self.csv.write(x)
+        except OSError:   # disco lleno: se deja de grabar y el monitor sigue
+            self.sensors.rec.set_active(False)
 
     # --- reporte ---
     def report(self) -> str:
@@ -1198,11 +1214,14 @@ class MainWindow(Adw.ApplicationWindow):
         def done(d, res):
             try:
                 f = d.save_finish(res)
-            except GLib.Error:
+            except GLib.Error:   # cancelado
                 return
-            with open(f.get_path(), "w") as out:
-                out.write(self.report())
-            self.toast(f"Reporte guardado en {f.get_path()}")
+            try:
+                f.replace_contents(self.report().encode(), None, False, Gio.FileCreateFlags.NONE, None)
+            except GLib.Error as e:
+                self.toast(f"No se pudo guardar el reporte: {e.message}")
+                return
+            self.toast(f"Reporte guardado en {f.get_parse_name()}")
 
         dialog.save(self, None, done)
 
@@ -1211,6 +1230,9 @@ class MainWindow(Adw.ApplicationWindow):
         if self.backend.mock:
             self.toast(f"(simulado) {ok_msg}")
             on_ok()
+            return
+        if self.helper_running:
+            self.toast("Espera: todavía se están aplicando los cambios anteriores")
             return
         if not shutil.which("pkexec"):
             self.toast("Falta pkexec (paquete polkit)")
@@ -1226,26 +1248,22 @@ class MainWindow(Adw.ApplicationWindow):
         except GLib.Error as e:
             self.toast(f"No se pudo ejecutar pkexec: {e.message}")
             return
+        self.helper_running = True
 
         def done(p, res):
+            self.helper_running = False
             try:
                 _, out, err = p.communicate_utf8_finish(res)
             except GLib.Error as e:
                 self.toast(f"Error: {e.message}")
                 return
-            if p.get_exit_status() in (126, 127):
-                self.toast("Autenticación cancelada")
+            error, rejected = helper_result(p.get_exit_status() if p.get_if_exited() else -1, out or "", err or "")
+            if error:
+                self.toast(error)
                 return
-            try:
-                result = json.loads((out or "").strip().splitlines()[-1])
-            except (ValueError, IndexError):
-                result = {"ok": False, "error": (err or "sin respuesta").strip()}
-            if result.get("ok"):
-                self.toast(ok_msg)
-                on_ok()
-                GLib.timeout_add(1500, lambda: (self.control.show_errors(), False)[1])
-            else:
-                self.toast(f"No se aplicó: {result.get('error')}")
+            self.toast(ok_msg if not rejected else "Aplicado en parte: la tarjeta rechazó algún ajuste")
+            on_ok()
+            self.control.show_errors(rejected)
 
         proc.communicate_utf8_async(stdin_text, None, done)
 
@@ -1254,8 +1272,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_close(self, *_):
         GLib.source_remove(self._timer)
-        if self.csv_file:
-            self.csv_file.close()
+        if self.csv:
+            with contextlib.suppress(OSError):
+                self.csv.close()
         return False
 
 
@@ -1293,8 +1312,9 @@ class App(Adw.Application):
         except Exception as e:
             win = Adw.ApplicationWindow(application=self, title="GPU Control", default_width=640,
                                         default_height=420)
+            reason = GLib.markup_escape_text(str(e))   # la descripción admite marcas
             page = Adw.StatusPage(icon_name="dialog-warning-symbolic", title="No se pudo leer la GPU",
-                                  description=f"{e}\n\nRevisa que el driver NVIDIA esté cargado "
+                                  description=f"{reason}\n\nRevisa que el driver NVIDIA esté cargado "
                                               "(nvidia-utils instalado y `nvidia-smi` funcionando).")
             tv = Adw.ToolbarView()
             tv.add_top_bar(Adw.HeaderBar())

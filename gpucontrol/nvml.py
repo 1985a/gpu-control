@@ -397,5 +397,11 @@ class Device:
         name = "nvmlDeviceSetGpcClkVfOffset" if ctype == CLOCK_GRAPHICS else "nvmlDeviceSetMemClkVfOffset"
         _call(name, self.handle, c_int(int(mhz)))
 
+    def limits(self) -> tuple:
+        """Rangos (mín, máx) de potencia, offset de núcleo y offset de memoria; None si no se conocen."""
+        core = safe(self.clock_offset, CLOCK_GRAPHICS)
+        mem = safe(self.clock_offset, CLOCK_MEM)
+        return safe(self.power_constraints), core[1:] if core else None, mem[1:] if mem else None
+
     def set_power_limit(self, watts: float) -> None:
         _call("nvmlDeviceSetPowerManagementLimit", self.handle, c_uint(round(watts * 1000)))

@@ -113,12 +113,24 @@ def _kernel_module() -> str:
     return f"{flavour} {ver}"
 
 
+def process_name(pid: int) -> str:
+    """El nombre lo elige cada programa: puede traer bytes que no son UTF-8 o caracteres de control."""
+    try:
+        with open(f"/proc/{pid}/comm", errors="replace") as f:
+            name = f.read().rstrip("\n")
+    except OSError:
+        return "?"
+    return "".join(c if c.isprintable() else "\ufffd" for c in name)
+
+
 class NvmlBackend:
     mock = False
 
     def __init__(self):
         nvml.init()
-        self.devices = [nvml.Device(i) for i in range(nvml.device_count())]
+        # una tarjeta que no responde no impide ver las demás
+        found = (safe(nvml.Device, i) for i in range(nvml.device_count()))
+        self.devices = [d for d in found if d]
         self._static: dict[int, StaticInfo] = {}
 
     def close(self):
