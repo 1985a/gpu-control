@@ -25,6 +25,7 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 - **Monitores** (en Sway): resolución y frecuencia de cada monitor, solo con los modos que admite.
   Si no confirmas en 15 segundos, vuelve al modo anterior. También muestra lo que aguanta cada uno:
   resolución nativa, todas sus frecuencias, HDR, sincronización adaptativa, color y tamaño.
+  Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles (solo los lee).
 - **Procesos**: qué programas usan la GPU y cuánta VRAM.
 
 ## Cómo funciona

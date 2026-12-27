@@ -26,6 +26,37 @@ class Problem:
     steps: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class Status:
+    text: str
+    detail: str
+    on: bool = False
+
+
+def signal_status(screen: Screen) -> list[Status]:
+    """Cómo están ahora el VRR y el HDR. Lo que no se sabe no se dice."""
+    if not screen.active:
+        return []
+    found = []
+    if screen.vrr_on:
+        found.append(Status("VRR activo", "El monitor puede ajustar su frecuencia a los fotogramas.", True))
+    elif screen.vrr is False:
+        found.append(Status("VRR no compatible", "Este monitor, con esta conexión, no ofrece frecuencia variable."))
+    elif screen.vrr_on is False:
+        found.append(Status("VRR apagado", "La frecuencia es fija. Se activa en la configuración de sway "
+                                           "(adaptive_sync)."))
+    if screen.hdr_on:
+        found.append(Status("HDR activo", "El escritorio le envía la imagen en HDR.", True))
+    elif screen.hdr:
+        found.append(Status("HDR apagado", "El monitor lo admite. Se activa en la configuración de sway (hdr)."))
+    elif screen.edid and screen.edid.hdr:
+        found.append(Status("HDR no disponible en esta sesión",
+                            "El monitor lo admite, pero sway no lo ofrece ahora: necesita el renderizador Vulkan."))
+    elif screen.hdr is False:
+        found.append(Status("HDR no compatible", "Este monitor no declara HDR10."))
+    return found
+
+
 def port_steps(name: str, ctx: Context, screens: Iterable[Screen] = ()) -> tuple[str, ...]:
     """A qué puerto pasar el cable: uno libre de la misma tarjeta y, si no, el de otro monitor."""
     port = PORT.fullmatch(name)

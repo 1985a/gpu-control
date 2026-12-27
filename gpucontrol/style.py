@@ -67,6 +67,7 @@ window.gpu, .gpu-bg { background-color: #0e1014; color: #e8ecf1; }
 .section-icon { color: #3ddc97; }
 .pill image { color: #3ddc97; }
 .pill.warn image { color: #ffc77a; }
+.pill.off image { color: #8b95a3; }
 .pill.violet { background-color: rgba(167, 139, 250, 0.14); color: #c4b5fd; }
 .pill.violet image { color: #c4b5fd; }
 .pill.blue { background-color: rgba(106, 168, 255, 0.13); color: #9fc4ff; }

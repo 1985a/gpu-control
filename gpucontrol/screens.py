@@ -83,8 +83,10 @@ class Screen:
     scale: float = 1.0
     rotated: bool = False
     edid: Edid | None = None
-    hdr: bool | None = None    # None = sway no lo dice
+    hdr: bool | None = None    # si se admite; None = sway no lo dice
     vrr: bool | None = None
+    hdr_on: bool | None = None   # si está activo ahora
+    vrr_on: bool | None = None
 
     def sizes(self) -> list[tuple[int, int]]:
         return sorted({m.size for m in self.modes}, key=lambda s: (s[0] * s[1], s), reverse=True)
@@ -147,7 +149,9 @@ def parse_outputs(raw: list[dict]) -> list[Screen]:
             width=rect.get("width", 0), height=rect.get("height", 0),
             scale=o.get("scale") if (o.get("scale") or 0) > 0 else 1.0,
             rotated="90" in (o.get("transform") or "") or "270" in (o.get("transform") or ""),
-            hdr=features.get("hdr"), vrr=features.get("adaptive_sync")))
+            hdr=features.get("hdr"), vrr=features.get("adaptive_sync"),
+            hdr_on=o.get("hdr") if active else None,
+            vrr_on=o["adaptive_sync_status"] == "enabled" if active and o.get("adaptive_sync_status") else None))
     return sorted(screens, key=lambda s: (not s.active, s.x, s.y, s.name))
 
 
@@ -379,11 +383,13 @@ class MockScreens:
                    modes=modes((2560, 1440, (59951, 119998, 164983, 179952)),
                                (1920, 1080, (50000, 59939, 60000, 119879, 164917, 179906)),
                                (1280, 720, (60000,))), width=1920, height=1080,
-                   edid=Edid((2560, 1440), 48, 180, 31.6, 10, 2025), hdr=True, vrr=True),
+                   edid=Edid((2560, 1440), 48, 180, 31.6, 10, 2025, hdr=True), hdr=True, vrr=True,
+                   hdr_on=True, vrr_on=True),
             Screen("DP-2", "ViewSonic VX2757", "ViewSonic VX2757 B2", mode=Mode(1920, 1080, 74924),
                    modes=modes((1920, 1080, (60000, 74924)), (1280, 720, (60000,))),
                    x=1920, width=1920, height=1080,
-                   edid=Edid((1920, 1080), 48, 76, 27.0, 8, 2017), hdr=False, vrr=True)]
+                   edid=Edid((1920, 1080), 48, 76, 27.0, 8, 2017), hdr=False, vrr=True,
+                   hdr_on=False, vrr_on=False)]
         self._saved = {}
 
     def screens(self) -> list[Screen]:

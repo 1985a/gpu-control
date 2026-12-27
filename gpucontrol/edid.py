@@ -18,6 +18,7 @@ class Edid:
     bits: int | None = None
     year: int | None = None
     modes: tuple[tuple[int, int, int], ...] = ()   # los que detalla: ancho, alto y milihercios
+    hdr: bool = False   # declara HDR10 (PQ)
 
 
 def _timing(clock: int, width: int, h_blank: int, height: int, v_blank: int) -> tuple[int, int, int] | None:
@@ -54,12 +55,28 @@ def _displayid(block: bytes) -> list[tuple[int, int, int] | None]:
     return modes
 
 
+def _extensions(data: bytes) -> list[bytes]:
+    """Sin las dañadas: no se cree nada de ellas."""
+    blocks = [data[start:start + 128] for start in range(128, len(data) - 127, 128)]
+    return [block for block in blocks if sum(block) % 256 == 0]
+
+
+def _has_hdr(block: bytes) -> bool:
+    """Busca en un bloque CTA-861 el dato «HDR estático» con la curva PQ, la que usa HDR10."""
+    if block[0] != 0x02:
+        return False
+    pos, end = 4, min(block[2], 127)
+    while pos < end:
+        kind, size = block[pos] >> 5, block[pos] & 0x1F
+        if kind == 7 and size >= 2 and pos + size < end and block[pos + 1] == 0x06:
+            return bool(block[pos + 2] & 0x04)
+        pos += 1 + size
+    return False
+
+
 def _modes(data: bytes) -> tuple[tuple[int, int, int], ...]:
     found = [_detailed(data[i:i + 18]) for i in range(54, 126, 18)]
-    for start in range(128, len(data) - 127, 128):
-        block = data[start:start + 128]
-        if sum(block) % 256:
-            continue   # extensión dañada: no se cree nada de ella
+    for block in _extensions(data):
         if block[0] == 0x02 and block[2] >= 4:
             found += [_detailed(block[i:i + 18]) for i in range(block[2], 110, 18)]
         elif block[0] == 0x70:
@@ -88,7 +105,7 @@ def parse_edid(data: bytes) -> Edid | None:
     inches = round((width_mm ** 2 + height_mm ** 2) ** 0.5 / 25.4, 1) if width_mm and height_mm else None
     return Edid(native if native and all(native) else None, hz_min, hz_max, inches,
                 DEPTHS.get(base[20] >> 4 & 7) if base[20] & 0x80 else None,
-                1990 + base[17] if base[17] else None, _modes(data))
+                1990 + base[17] if base[17] else None, _modes(data), any(map(_has_hdr, _extensions(data))))
 
 
 def read_edid(connector: str, root: str = "/sys/class/drm") -> Edid | None:

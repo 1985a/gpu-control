@@ -15,7 +15,8 @@ sys.path.insert(0, ROOT)
 
 from gpucontrol import screens
 from gpucontrol.edid import Edid, parse_edid, read_edid
-from gpucontrol.screen_help import absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps
+from gpucontrol.screen_help import (absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps,
+                                    signal_status)
 from gpucontrol.screens import (Context, Mode, Screen, ScreenError, SwayScreens, config_modes, config_text,
                                 free_ports, layout_commands, plugged_connectors, rearrange)
 
@@ -339,7 +340,49 @@ def block(text):
     return data + bytes([-sum(data) % 256])
 
 
+class SignalTest(unittest.TestCase):
+    """Si el VRR y el HDR están activos, no solo si el monitor los admite."""
+
+    @staticmethod
+    def texts(edid=None, **kw):
+        s, = screens.parse_outputs([output("DP-1", 0, **kw)])
+        return [status.text for status in signal_status(replace(s, edid=edid))]
+
+    def test_on_off_and_unsupported(self):
+        both, none = {"adaptive_sync": True, "hdr": True}, {"adaptive_sync": False, "hdr": False}
+        self.assertEqual(self.texts(features=both, adaptive_sync_status="enabled", hdr=True),
+                         ["VRR activo", "HDR activo"])
+        self.assertEqual(self.texts(features=both, adaptive_sync_status="disabled", hdr=False),
+                         ["VRR apagado", "HDR apagado"])
+        self.assertEqual(self.texts(features=none, adaptive_sync_status="disabled", hdr=False),
+                         ["VRR no compatible", "HDR no compatible"])
+
+    def test_hdr_monitor_in_a_session_without_hdr(self):
+        self.assertEqual(self.texts(Edid(hdr=True), features={"hdr": False}, hdr=False),
+                         ["HDR no disponible en esta sesión"])
+
+    def test_unknown_is_not_shown(self):
+        self.assertEqual(self.texts(), [])
+        self.assertEqual(self.texts(adaptive_sync_status="disabled"), ["VRR apagado"])   # sway antiguo
+
+    def test_monitor_off(self):
+        self.assertEqual(self.texts(active=False, features={"adaptive_sync": True, "hdr": True}, hdr=True,
+                                    adaptive_sync_status="enabled"), [])
+
+
 class EdidTest(unittest.TestCase):
+    def test_hdr(self):
+        def with_blocks(blocks, end=None):
+            ext = (bytes([2, 3, 4 + len(blocks) if end is None else end, 0]) + blocks).ljust(127, b"\0")
+            return parse_edid(block(G5) + ext + bytes([-sum(ext) % 256])).hdr
+        vsdb = bytes.fromhex("090707")
+        self.assertTrue(with_blocks(b"\x23" + vsdb + bytes.fromhex("e6060501605a00")))   # el del Odyssey G5
+        self.assertFalse(with_blocks(bytes.fromhex("e3060301")))   # solo SDR y gamma HDR, sin PQ
+        self.assertFalse(with_blocks(b"\x23" + vsdb))
+        self.assertFalse(with_blocks(b"\xe6\x06", end=6))   # cortado
+        self.assertFalse(with_blocks(b"", end=255))
+        self.assertFalse(parse_edid(block(G5)).hdr)
+
     def test_real_monitors(self):
         self.assertEqual(parse_edid(bytes.fromhex(VX2757)), Edid((1920, 1080), 48, 76, 27.0, 8, 2017,
                                                                ((1920, 1080, 60000), (1920, 1080, 74924))))

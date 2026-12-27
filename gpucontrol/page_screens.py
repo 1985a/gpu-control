@@ -12,7 +12,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from .common import badge, clear, icon, icon_button, icon_pill, label, page_box, page_header
-from .screen_help import Problem, absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps
+from .screen_help import (Problem, absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps,
+                          signal_status)
 from .screens import Context, Screen, ScreenError, include_line, open_screens, rearrange
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ def features(screen: Screen) -> list[tuple[str, str]]:
         rows.append(("Resolución nativa", f"{e.native[0]}×{e.native[1]}"))
     if e and e.hz_min and e.hz_max:
         rows.append(("Rango de frecuencia", f"{e.hz_min}–{e.hz_max} Hz"))
-    for name, value in (("VRR", screen.vrr), ("HDR", screen.hdr)):
+    for name, value in (("VRR", screen.vrr), ("HDR", True if e and e.hdr else screen.hdr)):
         if value is not None:
             rows.append((name, "Sí" if value else "No"))
     if e and e.bits:
@@ -104,6 +105,15 @@ class ScreenPanel(Gtk.Box):
             head.append(icon_pill("gpuc-ok-symbolic" if at_best else "gpuc-util-symbolic",
                                   "Al máximo" if at_best else f"Llega a {top}", "ok" if at_best else "blue"))
         self.append(head)
+        self.signal = signal_status(screen)
+        if self.signal:
+            row = Gtk.Box(spacing=8)
+            for status in self.signal:
+                pill = icon_pill("gpuc-ok-symbolic" if status.on else "gpuc-monitor-symbolic", status.text,
+                                 "ok" if status.on else "off")
+                pill.set_tooltip_text(status.detail)
+                row.append(pill)
+            self.append(row)
         self.notice = notice(problem, lambda mode: on_apply(screen, mode)) if problem else None
         if self.notice:
             self.append(self.notice)
