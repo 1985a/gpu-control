@@ -77,11 +77,12 @@ class RingGauge(Gtk.Box):
             im.set_pixel_size(14)
             im.add_css_class(TONE.get(color, "tone-accent"))  # el icono toma el color de su medidor
             head.append(im)
-        head.append(Gtk.Label(label=title, xalign=0, css_classes=["tile-title"]))
+        head.append(Gtk.Label(label=title, xalign=0, css_classes=["tile-title"], ellipsize=Pango.EllipsizeMode.END))
         col.append(head)
         self.sub = Gtk.Label(label="", xalign=0, css_classes=["tile-sub"], ellipsize=3, max_width_chars=16)
         col.append(self.sub)
         self.append(col)
+        self.texts = (head, self.sub)
         self.update_property([Gtk.AccessibleProperty.LABEL], [title])
 
     def set(self, frac: float | None, text: str, sub: str = "") -> None:
@@ -89,6 +90,17 @@ class RingGauge(Gtk.Box):
         self.value.set_label(text)
         self.sub.set_label(sub)
         self.area.queue_draw()
+
+    def set_layout(self, layout: str) -> None:
+        """En ventanas estrechas el texto va debajo del anillo, centrado."""
+        narrow = layout == "narrow"
+        side = 78 if layout == "wide" else 66
+        self.area.set_content_width(side)
+        self.area.set_content_height(side)
+        self.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
+        self.set_spacing({"wide": 12, "compact": 8, "narrow": 4}[layout])
+        for w in self.texts:
+            w.set_halign(Gtk.Align.CENTER if narrow else Gtk.Align.FILL)
 
     def set_level(self, level: str) -> None:
         """Tiñe la tarjeta: '' normal, 'warn' cerca del límite, 'fail' en el límite."""

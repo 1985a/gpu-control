@@ -51,6 +51,10 @@ class SensorsPage(Gtk.ScrolledWindow):
         root.append(self._build_charts())
         root.append(self._build_tiles())
 
+    def set_layout(self, layout: str) -> None:
+        for chart, _val, _unit in self.charts.values():
+            chart.set_content_height(130 if layout == "wide" else 92)
+
     def _build_toolbar(self) -> Gtk.Box:
         bar = Gtk.Box(spacing=10)
         bar.append(page_header("Sensores", "Historial en vivo de la tarjeta", "gpuc-sensors-symbolic"))

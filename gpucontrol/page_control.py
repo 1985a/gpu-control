@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from .backend import Limits, Sample
-from .common import badge, fmt, icon, icon_button, label, page_box, section_title
+from .common import badge, fmt, icon, icon_button, label, page_box, section_title, stack_when_narrow
 from .profile import (ACTIVE_FILE, ANY_OFFSET, DEFAULT_CURVE, Profile, ValidationError, gpu_status,
                       load_user_profiles, save_user_profiles, validate)
 from .widgets import FanCurveEditor
@@ -30,12 +30,15 @@ class ControlPage(Gtk.ScrolledWindow):
         root = page_box()
         self.set_child(root)
         root.append(self._build_profile_bar())
-        cols = Gtk.Box(spacing=16)
+        cols = self.cols = Gtk.Box(spacing=16)
         cols.append(self._build_power_panel())
         cols.append(self._build_fan_panel())
         root.append(cols)
         self.mode_btns["auto"].set_active(True)
         self._refresh_profile_model()
+
+    def set_layout(self, layout: str) -> None:
+        stack_when_narrow(self.cols, layout)
 
     def _build_profile_bar(self) -> Gtk.Box:
         prow = Gtk.Box(spacing=10, css_classes=["panel"])

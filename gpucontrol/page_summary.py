@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk, Pango
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from . import APP_ID
 from .backend import Sample, StaticInfo
-from .common import badge, clear, fmt, icon, icon_button, icon_pill, label, page_box, panel, set_badge, temp_level
+from .common import (badge, clear, fmt, icon, icon_button, icon_pill, label, page_box, panel, set_badge,
+                     stack_when_narrow, temp_level)
 from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, RingGauge
 
 if TYPE_CHECKING:
@@ -27,18 +29,25 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.set_child(root)
         root.append(self._build_hero())
         root.append(self._build_gauges())
-        bottom = Gtk.Box(spacing=16)
+        bottom = self.bottom = Gtk.Box(spacing=16)
         bottom.append(self._build_specs())
         bottom.append(self._build_clocks())
         root.append(bottom)
 
+    def set_layout(self, layout: str) -> None:
+        side, image = (84, 64) if layout == "wide" else (60, 46)
+        self.glow.set_size_request(side, side)
+        self.app_icon.set_pixel_size(image)
+        for g in self.gauges:
+            g.set_layout(layout)
+        stack_when_narrow(self.bottom, layout)
+
     def _build_hero(self) -> Gtk.Box:
         head = Gtk.Box(spacing=20, css_classes=["hero"])
         logo = Gtk.Overlay()
-        glow = Gtk.Box(css_classes=["hero-glow"])
-        glow.set_size_request(84, 84)
+        glow = self.glow = Gtk.Box(css_classes=["hero-glow"])
         logo.set_child(glow)
-        app_icon = icon(APP_ID, 64)
+        app_icon = self.app_icon = icon(APP_ID)
         app_icon.set_halign(Gtk.Align.CENTER)
         app_icon.set_valign(Gtk.Align.CENTER)
         logo.add_overlay(app_icon)
@@ -46,7 +55,7 @@ class SummaryPage(Gtk.ScrolledWindow):
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
         self.kicker = label("", ["kicker"])
         self.title = label("", ["gpu-title"], ellipsize=Pango.EllipsizeMode.END)
-        self.pills = Gtk.Box(spacing=6, margin_top=4)
+        self.pills = Adw.WrapBox(child_spacing=6, line_spacing=4, margin_top=4)
         col.append(self.kicker)
         col.append(self.title)
         col.append(self.pills)
@@ -68,7 +77,8 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.g_vram = RingGauge("VRAM", BLUE, "gpuc-vram-symbolic")
         self.g_power = RingGauge("Consumo", PINK, "gpuc-power-symbolic")
         self.g_fan = RingGauge("Ventilador", VIOLET, "gpuc-fan-symbolic")
-        for i, g in enumerate((self.g_temp, self.g_util, self.g_vram, self.g_power, self.g_fan)):
+        self.gauges = (self.g_temp, self.g_util, self.g_vram, self.g_power, self.g_fan)
+        for i, g in enumerate(self.gauges):
             gauges.attach(g, i, 0, 1, 1)
         return gauges
 
@@ -150,7 +160,7 @@ class SummaryPage(Gtk.ScrolledWindow):
         for i, (k, v) in enumerate(rows):
             row = Gtk.Box(css_classes=["spec-row"])
             row.append(label(k, ["spec-key"], hexpand=True))
-            val = label(v, ["mono"], xalign=1, selectable=True)
+            val = label(v, ["mono"], xalign=1, selectable=True, ellipsize=Pango.EllipsizeMode.END)
             row.append(val)
             self.spec_values[k] = val
             self.spec_grid.attach(row, i % 2, i // 2, 1, 1)

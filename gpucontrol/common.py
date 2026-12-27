@@ -22,8 +22,12 @@ def label(text="", css=(), xalign=0.0, **kw) -> Gtk.Label:
 
 
 def page_box(spacing=16) -> Gtk.Box:
-    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing,
-                   margin_top=20, margin_bottom=20, margin_start=24, margin_end=24)
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, css_classes=["page"])
+
+
+def stack_when_narrow(box: Gtk.Box, layout: str) -> None:
+    """Pone en una sola columna lo que va lado a lado cuando la ventana es estrecha."""
+    box.set_orientation(Gtk.Orientation.VERTICAL if layout == "narrow" else Gtk.Orientation.HORIZONTAL)
 
 
 def panel(title: str | None = None, spacing=12, icon_name: str | None = None) -> Gtk.Box:

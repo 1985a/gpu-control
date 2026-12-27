@@ -118,6 +118,17 @@ window.gpu, .gpu-bg { background-color: #0e1014; color: #e8ecf1; }
 .hb-chip.violet .hb-dot { background-color: #a78bfa; color: #160d2e; }
 .statusbar image { color: #3ddc97; }
 .statusbar.recording image { color: #f87171; }
+
+/* tamaños: normal, .compact (portátiles) y .narrow (media pantalla) */
+.page { padding: 20px 24px; }
+.compact .page { padding: 12px 16px; }
+.compact .panel { padding: 10px 14px; }
+.compact .tile { padding: 8px 10px; }
+.compact .hero { padding: 8px 14px; }
+.compact .gpu-title { font-size: 20px; }
+.compact .spec-row { padding: 5px 0; }
+.compact .sidebar row { padding: 7px 12px; }
+.narrow .sidebar row { padding: 9px 8px; }
 """
 
 # libadwaita 1.6+ usa variables CSS para el color de acento; versiones previas, @define-color.

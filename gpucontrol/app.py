@@ -15,7 +15,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import APP_ID, __version__
 from .backend import Sample, open_backend
@@ -55,7 +55,8 @@ class MainWindow(Adw.ApplicationWindow):
              ("procs", "Procesos", "gpuc-processes-symbolic"))
 
     def __init__(self, app, backend):
-        super().__init__(application=app, title="GPU Control", default_width=1280, default_height=820)
+        super().__init__(application=app, title="GPU Control", width_request=880, height_request=480)
+        self.set_default_size(*self._initial_size())
         self.add_css_class("gpu")
         self.backend = backend
         self.gpu_index = 0
@@ -76,10 +77,47 @@ class MainWindow(Adw.ApplicationWindow):
         view.add_bottom_bar(self.statusbar)
         self.toasts.set_child(view)
         self.set_content(self.toasts)
+        self._add_breakpoints()
 
         self._load_gpu(0)
         self._timer = GLib.timeout_add(SAMPLE_MS, self._tick)
         self.connect("close-request", self._on_close)
+
+    @staticmethod
+    def _initial_size() -> tuple[int, int]:
+        """1280 por 820, o lo que quepa en la pantalla más pequeña (no se sabe en cuál se abrirá)."""
+        w, h = 1280, 820
+        for monitor in Gdk.Display.get_default().get_monitors():
+            area = monitor.get_geometry()
+            w, h = min(w, area.width - 40), min(h, area.height - 80)
+        return max(w, 880), max(h, 480)
+
+    def _add_breakpoints(self) -> None:
+        self._layouts = {}
+        # si valen los dos, manda el último añadido
+        for layout, condition in (("compact", "max-width: 1500px or max-height: 900px"),
+                                  ("narrow", "max-width: 1240px")):
+            bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(condition))
+            self._layouts[bp] = layout
+            self.add_breakpoint(bp)
+        self.connect("notify::current-breakpoint", lambda *_: self._set_layout())
+        self._set_layout()
+
+    def _set_layout(self) -> None:
+        layout = self._layouts.get(self.get_current_breakpoint(), "wide")
+        narrow = layout == "narrow"
+        for name, on in (("compact", layout != "wide"), ("narrow", narrow)):
+            if on:
+                self.add_css_class(name)
+            else:
+                self.remove_css_class(name)
+        self.side_col.set_size_request(64 if narrow else 210, -1)
+        for w in (self.side_title, self.side_card, *(r.text for r in self.rows)):
+            w.set_visible(not narrow)
+        for row in self.rows:
+            row.icon.set_hexpand(narrow)   # sin texto, el icono va centrado
+        for page in (self.summary, self.sensors, self.control):
+            page.set_layout(layout)
 
     def _build_headerbar(self) -> Adw.HeaderBar:
         header = Adw.HeaderBar()
@@ -94,6 +132,9 @@ class MainWindow(Adw.ApplicationWindow):
         cards = [self.backend.static(i) for i in range(self.backend.count())]
         self.gpu_dd = Gtk.DropDown(model=Gtk.StringList.new([f"[{c.index}] {c.name} — {c.bus_id}" for c in cards]),
                                    css_classes=["flat"])
+        # el nombre se acorta en el botón si falta sitio; en la lista desplegada sale entero
+        self.gpu_dd.set_list_factory(self.gpu_dd.get_factory())
+        self.gpu_dd.set_factory(self._short_name_factory())
         self.gpu_dd.update_property([Gtk.AccessibleProperty.LABEL], ["GPU"])
         self.gpu_dd.connect("notify::selected", self._gpu_changed)
         gpu_box = Gtk.Box(spacing=4)
@@ -111,11 +152,20 @@ class MainWindow(Adw.ApplicationWindow):
         header.pack_end(self.rec_chip)
         return header
 
+    @staticmethod
+    def _short_name_factory() -> Gtk.SignalListItemFactory:
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", lambda _f, item: item.set_child(
+            label(ellipsize=Pango.EllipsizeMode.END, width_chars=18)))
+        factory.connect("bind", lambda _f, item: item.get_child().set_label(item.get_item().get_string()))
+        return factory
+
     def _build_body(self) -> Gtk.Box:
         body = Gtk.Box()
-        side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"])
-        side_col.set_size_request(210, -1)
-        side_col.append(label("SECCIONES", ["side-title"]))
+        # hexpand explícito: si no, hereda el de sus etiquetas y se estira en pantallas anchas
+        side_col = self.side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"], hexpand=False)
+        self.side_title = label("SECCIONES", ["side-title"])
+        side_col.append(self.side_title)
         side = Gtk.ListBox(css_classes=["navigation-sidebar"], selection_mode=Gtk.SelectionMode.SINGLE,
                            vexpand=True)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True)
@@ -123,29 +173,34 @@ class MainWindow(Adw.ApplicationWindow):
         self.sensors = SensorsPage(self)
         self.control = ControlPage(self)
         self.procs = ProcessesPage(self)
+        self.rows = []
         pages = (self.summary, self.sensors, self.control, self.procs)
         for (key, text, icon_name), page in zip(self.PAGES, pages, strict=True):
             self.stack.add_named(page, key)
-            side.append(self._side_row(key, text, icon_name))
+            self.rows.append(self._side_row(key, text, icon_name))
+            side.append(self.rows[-1])
         side.connect("row-selected", lambda _list, row: row and self.stack.set_visible_child_name(row.page_key))
         side.select_row(side.get_row_at_index(0))
         side_col.append(side)
-        side_col.append(self._side_card())
+        self.side_card = self._build_side_card()
+        side_col.append(self.side_card)
         body.append(side_col)
         body.append(self.stack)
         return body
 
     @staticmethod
     def _side_row(key: str, text: str, icon_name: str) -> Gtk.ListBoxRow:
-        row = Gtk.ListBoxRow()
+        row = Gtk.ListBoxRow(tooltip_text=text)
         box = Gtk.Box(spacing=10)
-        box.append(Gtk.Image.new_from_icon_name(icon_name))
-        box.append(label(text))
+        row.icon = icon(icon_name)
+        row.text = label(text)
+        box.append(row.icon)
+        box.append(row.text)
         row.set_child(box)
         row.page_key = key
         return row
 
-    def _side_card(self) -> Gtk.Box:
+    def _build_side_card(self) -> Gtk.Box:
         """Resumen en vivo al pie de la barra lateral, visible en cualquier página."""
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["side-card"])
         self.side_stats = {}
