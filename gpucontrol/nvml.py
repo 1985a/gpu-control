@@ -15,14 +15,13 @@ from ctypes import (Structure, byref, c_char, c_char_p, c_int, c_uint,
 # --- Códigos y constantes -------------------------------------------------
 NVML_SUCCESS = 0
 NVML_ERROR_NOT_SUPPORTED = 3
-NVML_ERROR_NO_PERMISSION = 4
 NVML_ERROR_FUNCTION_NOT_FOUND = 13
 NVML_ERROR_INSUFFICIENT_SIZE = 7
 
-CLOCK_GRAPHICS, CLOCK_SM, CLOCK_MEM, CLOCK_VIDEO = 0, 1, 2, 3
-CLOCK_ID_CURRENT, CLOCK_ID_APP_TARGET, CLOCK_ID_APP_DEFAULT, CLOCK_ID_BOOST_MAX = 0, 1, 2, 3
+CLOCK_GRAPHICS, CLOCK_MEM, CLOCK_VIDEO = 0, 2, 3
+CLOCK_ID_BOOST_MAX = 3
 TEMP_GPU = 0
-TEMP_THRESHOLD_SHUTDOWN, TEMP_THRESHOLD_SLOWDOWN, TEMP_THRESHOLD_MEM_MAX, TEMP_THRESHOLD_GPU_MAX = 0, 1, 2, 3
+TEMP_THRESHOLD_SHUTDOWN, TEMP_THRESHOLD_SLOWDOWN, TEMP_THRESHOLD_GPU_MAX = 0, 1, 3
 PCIE_TX, PCIE_RX = 0, 1
 PSTATE_0 = 0
 
@@ -53,10 +52,6 @@ class NVMLError(Exception):
     @property
     def not_supported(self) -> bool:
         return self.code in (NVML_ERROR_NOT_SUPPORTED, NVML_ERROR_FUNCTION_NOT_FOUND)
-
-    @property
-    def no_permission(self) -> bool:
-        return self.code == NVML_ERROR_NO_PERMISSION
 
 
 # --- Estructuras ---------------------------------------------------------

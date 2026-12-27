@@ -14,9 +14,10 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # GTK: gi.require_version() tiene que ir antes de importar gi.repository
 "gpucontrol/app.py" = ["E402"]
+"gpucontrol/common.py" = ["E402"]
+"gpucontrol/page_*.py" = ["E402"]
 "gpucontrol/widgets.py" = ["E402"]
 "gpucontrol/backend.py" = ["S311"]   # random solo para la GPU simulada (make mock)
-"gpucontrol/daemon.py" = ["PLW0603"] # bandera de parada que pone el manejador de señales
 "gpucontrol/nvml.py" = ["PLW0603"]   # la biblioteca NVML se carga una vez, al primer uso
 # Pruebas: archivos simulados, sys.path antes de importar el paquete y datos en una línea
 "tests/*" = ["E402", "E501", "SIM115"]

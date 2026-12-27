@@ -26,7 +26,7 @@ GRID = rgb("#252b34")
 MUTED = rgb("#8b95a3")
 TEXT = rgb("#e8ecf1")
 BG_DEEP = rgb("#0e1014")
-# clase CSS de cada color (definidas en app.CSS) para teñir iconos con el color de su dato
+# clase CSS de cada color (definidas en style.CSS) para teñir iconos con el color de su dato
 TONE = {ACCENT: "tone-accent", ORANGE: "tone-orange", BLUE: "tone-blue", PINK: "tone-pink",
         VIOLET: "tone-violet", RED: "tone-red"}
 
@@ -147,7 +147,7 @@ class LineChart(Gtk.DrawingArea):
         self.queue_draw()
 
     @staticmethod
-    def _nice_ceil(v: float) -> float:
+    def nice_ceil(v: float) -> float:
         if v <= 0:
             return 1
         exp = 10 ** math.floor(math.log10(v))
@@ -160,7 +160,7 @@ class LineChart(Gtk.DrawingArea):
         left, right, top, bottom = 44, 8, 8, 8
         pw, ph = w - left - right, h - top - bottom
         values = [v for t, v in self.points if t >= self.now - self.window]
-        ymax = self.fixed_max or self._nice_ceil(max([*values, self.limit or 0, 1]) * 1.1)
+        ymax = self.fixed_max or self.nice_ceil(max([*values, self.limit or 0, 1]) * 1.1)
 
         cr.set_line_width(1)
         for i in range(5):
@@ -228,10 +228,9 @@ class FanCurveEditor(Gtk.DrawingArea):
     T_MIN, T_MAX = 20, 100
     MARGIN = (40, 14, 14, 26)  # izquierda, derecha, arriba, abajo
 
-    def __init__(self, on_changed=None):
+    def __init__(self):
         super().__init__(content_height=240, hexpand=True, vexpand=True, focusable=True)
         self.points: list[list[int]] = []
-        self.on_changed = on_changed
         self.drag_index: int | None = None
         self.hover_index: int | None = None
         self.current_temp: float | None = None
@@ -292,11 +291,6 @@ class FanCurveEditor(Gtk.DrawingArea):
         self.current_temp, self.current_fan = temp, fan
         self.queue_draw()
 
-    def _changed(self):
-        self.queue_draw()
-        if self.on_changed:
-            self.on_changed()
-
     # --- eventos ---
     def _motion(self, ctrl, x, y):
         i = self._nearest(x, y)
@@ -319,7 +313,7 @@ class FanCurveEditor(Gtk.DrawingArea):
         lo = self.points[i - 1][0] + 1 if i > 0 else self.T_MIN
         hi = self.points[i + 1][0] - 1 if i < len(self.points) - 1 else self.T_MAX
         self.points[i] = [round(max(lo, min(hi, temp))), round(max(0, min(100, pct)))]
-        self._changed()
+        self.queue_draw()
 
     def _drag_end(self, gesture, dx, dy):
         self.drag_index = None
@@ -330,7 +324,7 @@ class FanCurveEditor(Gtk.DrawingArea):
         i = self._nearest(x, y)
         if button == Gdk.BUTTON_SECONDARY and i is not None and len(self.points) > 2:
             del self.points[i]
-            self._changed()
+            self.queue_draw()
         elif button == Gdk.BUTTON_PRIMARY and n_press == 2 and i is None and len(self.points) < 12:
             temp, pct = self.to_tp(x, y)
             temp = round(max(self.T_MIN, min(self.T_MAX, temp)))
@@ -338,10 +332,25 @@ class FanCurveEditor(Gtk.DrawingArea):
                 return
             self.points.append([temp, round(max(0, min(100, pct)))])
             self.points.sort()
-            self._changed()
+            self.queue_draw()
 
     # --- dibujo ---
     def _draw(self, area, cr, w, h):
+        self._draw_grid(cr, w, h)
+        if self.fan_min:
+            self._draw_fan_min(cr)
+        if self.current_temp is not None:
+            self._draw_current_temp(cr)
+        if not self.points:
+            return
+        self._draw_curve(cr)
+        if self.current_temp is not None and self.current_fan is not None:
+            x, y = self.to_xy(max(self.T_MIN, min(self.T_MAX, self.current_temp)), self.current_fan)
+            cr.arc(x, y, 4, 0, 2 * math.pi)
+            cr.set_source_rgba(*rgb(ORANGE))
+            cr.fill()
+
+    def _draw_grid(self, cr, w, h):
         left, top, pw, ph = self._plot()
         cr.set_source_rgba(*rgb("#12151a"))
         cr.rectangle(0, 0, w, h)
@@ -362,26 +371,27 @@ class FanCurveEditor(Gtk.DrawingArea):
             cr.stroke()
             draw_text(cr, left - 6, y, f"{pct}%", align="right")
 
-        if self.fan_min:
-            _, y = self.to_xy(self.T_MIN, self.fan_min)
-            cr.set_source_rgba(*rgb(VIOLET, 0.08))
-            cr.rectangle(left, y, pw, top + ph - y)
-            cr.fill()
-            draw_text(cr, left + pw - 4, y - 8, f"mín. del driver {self.fan_min}%", align="right",
-                      color=rgb(VIOLET, 0.8))
+    def _draw_fan_min(self, cr):
+        left, top, pw, ph = self._plot()
+        _, y = self.to_xy(self.T_MIN, self.fan_min)
+        cr.set_source_rgba(*rgb(VIOLET, 0.08))
+        cr.rectangle(left, y, pw, top + ph - y)
+        cr.fill()
+        draw_text(cr, left + pw - 4, y - 8, f"mín. del driver {self.fan_min}%", align="right",
+                  color=rgb(VIOLET, 0.8))
 
-        if self.current_temp is not None:
-            x, _ = self.to_xy(max(self.T_MIN, min(self.T_MAX, self.current_temp)), 0)
-            cr.set_source_rgba(*rgb(ORANGE, 0.9))
-            cr.set_dash([3, 3])
-            cr.move_to(x, top)
-            cr.line_to(x, top + ph)
-            cr.stroke()
-            cr.set_dash([])
-            draw_text(cr, x + 4, top + 8, f"{self.current_temp:.0f} °C", color=rgb(ORANGE))
+    def _draw_current_temp(self, cr):
+        _, top, _, ph = self._plot()
+        x, _ = self.to_xy(max(self.T_MIN, min(self.T_MAX, self.current_temp)), 0)
+        cr.set_source_rgba(*rgb(ORANGE, 0.9))
+        cr.set_dash([3, 3])
+        cr.move_to(x, top)
+        cr.line_to(x, top + ph)
+        cr.stroke()
+        cr.set_dash([])
+        draw_text(cr, x + 4, top + 8, f"{self.current_temp:.0f} °C", color=rgb(ORANGE))
 
-        if not self.points:
-            return
+    def _draw_curve(self, cr):
         accent = rgb(ACCENT)
         cr.set_line_width(2.5)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -404,9 +414,3 @@ class FanCurveEditor(Gtk.DrawingArea):
             cr.stroke()
             if active:
                 draw_text(cr, x, y - 16, f"{tp}° · {pp}%", color=TEXT, align="center", bold=True)
-
-        if self.current_temp is not None and self.current_fan is not None:
-            x, y = self.to_xy(max(self.T_MIN, min(self.T_MAX, self.current_temp)), self.current_fan)
-            cr.arc(x, y, 4, 0, 2 * math.pi)
-            cr.set_source_rgba(*rgb(ORANGE))
-            cr.fill()

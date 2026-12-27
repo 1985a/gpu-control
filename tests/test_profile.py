@@ -112,7 +112,7 @@ class TempLevelTest(unittest.TestCase):
 
     def setUp(self):
         try:
-            from gpucontrol.app import temp_level
+            from gpucontrol.common import temp_level
         except (ImportError, ValueError) as e:  # sin GTK 4 / libadwaita instalados
             self.skipTest(f"GTK no disponible: {e}")
         self.level = temp_level
