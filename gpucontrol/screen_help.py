@@ -2,17 +2,18 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .screens import Context, Mode, Screen, ScreenError, rearrange
+from .screens import PORT, Context, Mode, Screen, ScreenError, rearrange
 
 MONITOR = "Apaga el monitor, desenchúfalo de la corriente 10 segundos y vuelve a encenderlo."
 CABLE = "Desconecta y vuelve a conectar el cable en los dos extremos, hasta que haga clic."
-PORT = "Prueba otro puerto de la tarjeta gráfica u otro cable (DisplayPort 1.4 o HDMI 2.1 para frecuencias altas)."
+OTHER_CABLE = "Prueba otro cable (DisplayPort 1.4 o HDMI 2.1 para frecuencias altas)."
+INPUT = "En el menú del propio monitor, comprueba que la entrada elegida es la del cable que usas."
 SESSION = "Cierra la sesión y vuelve a entrar."
 COMPUTER = "Reinicia el equipo completo."
-RELINK = ("Apaga el equipo completo y desenchufa el monitor de la corriente 10 segundos. Enciende primero el monitor.",
-          CABLE, PORT)
+RELINK = "Apaga el equipo completo y desenchufa el monitor de la corriente 10 segundos. Enciende primero el monitor."
 LOWER = "Prueba la misma resolución con una frecuencia más baja."
 BASIC_WIDTH = 1280   # por debajo solo hay modos de emergencia: el monitor no se identificó bien
 
@@ -25,30 +26,50 @@ class Problem:
     steps: tuple[str, ...] = ()
 
 
+def port_steps(name: str, ctx: Context, screens: Iterable[Screen] = ()) -> tuple[str, ...]:
+    """A qué puerto pasar el cable: uno libre de la misma tarjeta y, si no, el de otro monitor."""
+    port = PORT.fullmatch(name)
+    if not port:
+        return ()
+    kind, steps = port[1], []
+    free = ctx.free.get(name, ())
+    same = [p for p in free if p.startswith(f"{kind}-")]
+    if free:
+        steps.append(f"Apaga el equipo y pasa el cable de {name} a otro puerto de la tarjeta gráfica. "
+                     f"Sin monitor ahora: {', '.join(same or free)}"
+                     + ("." if same else ", si el monitor tiene esa entrada."))
+    swap = next((s for s in screens if s.name != name and s.name.startswith(f"{kind}-")), None)
+    if swap:
+        steps.append(f"Con el equipo apagado, intercambia en la tarjeta los cables de {name} y {swap.name} "
+                     f"({swap.title}): un puerto puede fallar con un monitor y servir con otro.")
+    return (*steps, OTHER_CABLE)
+
+
 def supports(screen: Screen, wanted: tuple[int, int, float]) -> bool:
     w, h, rate = wanted
     return any(m.size == (w, h) and (not rate or abs(m.mhz / 1000 - rate) < 1.5) for m in screen.modes)
 
 
-def diagnose(screen: Screen, ctx: Context) -> Problem | None:
+def diagnose(screen: Screen, ctx: Context, screens: Iterable[Screen] = ()) -> Problem | None:
     """Lo primero que haya que arreglar."""
-    problem = _wrong_mode(screen, ctx)
+    ports = port_steps(screen.name, ctx, screens)
+    problem = _wrong_mode(screen, ctx, ports)
     top = screen.withheld() if screen.active and screen.mode else None
     if problem or top is None:
         return problem
     return Problem(f"El monitor llega a {top}, pero ahora no se puede elegir",
                    "La tarjeta gráfica no lo ofrece: la conexión con el monitor arrancó a menos velocidad de la "
-                   "que admite, o el cable o el puerto no dan para más.", steps=RELINK)
+                   "que admite, o el cable o el puerto no dan para más.", steps=(RELINK, CABLE, *ports))
 
 
-def _wrong_mode(screen: Screen, ctx: Context) -> Problem | None:
+def _wrong_mode(screen: Screen, ctx: Context, ports: tuple[str, ...]) -> Problem | None:
     if not screen.active or screen.mode is None:
         return None
     best = screen.best()
     if best is None or best.width < BASIC_WIDTH:
         return Problem("El monitor no se identifica bien",
                        "No envía su lista de resoluciones completa. Casi siempre es el cable, el puerto o el "
-                       "propio monitor.", steps=(CABLE, MONITOR, PORT, SESSION, COMPUTER))
+                       "propio monitor.", steps=(CABLE, MONITOR, *ports, SESSION, COMPUTER))
     saved = ctx.saved.get(screen.ident) or ctx.saved.get(screen.name)
     if saved:
         if saved == screen.mode:
@@ -58,7 +79,8 @@ def _wrong_mode(screen: Screen, ctx: Context) -> Problem | None:
                            fix=saved)
         return Problem("Ya no ofrece la resolución guardada",
                        f"Guardaste {saved} y ahora el monitor no la ofrece. Suele ser el cable o el puerto.",
-                       fix=best if best != screen.mode else None, steps=(CABLE, MONITOR, PORT, SESSION, COMPUTER))
+                       fix=best if best != screen.mode else None,
+                       steps=(CABLE, MONITOR, *ports, SESSION, COMPUTER))
     if screen.mode == best:
         return None
     wanted = ctx.requested.get(screen.name)
@@ -74,24 +96,50 @@ def _wrong_mode(screen: Screen, ctx: Context) -> Problem | None:
     return None
 
 
-def missing(name: str) -> Problem:
+def missing(name: str, ctx: Context, screens: Iterable[Screen] = ()) -> Problem:
     """El kernel ve un monitor en ese conector y sway no."""
     return Problem(f"Hay un monitor en {name} que no arrancó",
                    "La tarjeta gráfica lo detecta, pero el escritorio no lo está usando.",
-                   steps=(MONITOR, CABLE, SESSION, COMPUTER))
+                   steps=(MONITOR, CABLE, SESSION, COMPUTER, *port_steps(name, ctx, screens)))
 
 
-def explain(error: ScreenError) -> tuple[str, tuple[str, ...]]:
+def absent(screens: list[Screen], ctx: Context) -> list[Problem]:
+    """Monitores guardados que no aparecen en ningún puerto."""
+    names = {s.name for s in screens}
+    if ctx.plugged - names:
+        return []   # hay uno conectado sin arrancar, que puede ser este: ya se avisa de él
+    here = {s.ident for s in screens}
+    free = sorted({p for name in names for p in ctx.free.get(name, ())})
+    other = "Apaga el equipo y pasa el cable a otro puerto de la tarjeta gráfica" + (
+        f". Sin monitor ahora: {', '.join(free)}." if free else ".")
+    return [Problem(f"No se detecta {ident}",
+                    "Está guardado, pero su señal no llega por ningún puerto. Si lo desconectaste tú, no hagas caso.",
+                    steps=("Comprueba que está encendido.", INPUT, CABLE, MONITOR, other, OTHER_CABLE))
+            for ident in ctx.saved if ident not in here and not PORT.fullmatch(ident) and ident not in names]
+
+
+def no_image(screen: Screen, ctx: Context, screens: Iterable[Screen] = ()) -> Problem:
+    """El monitor está en negro o se ve mal aunque para el sistema todo esté bien: solo lo sabe quien lo mira."""
+    best = screen.best()
+    native = (f"Ponlo en su resolución nativa, {best}: en otra, las letras se ven borrosas.",) if (
+        best and screen.mode and best.size != screen.mode.size) else ()
+    return Problem(f"Si {screen.title} está en negro o se ve raro",
+                   f"El sistema le envía {screen.mode} por {screen.name}, pero no puede saber qué muestra el panel.",
+                   steps=(INPUT, *native, MONITOR, CABLE, *port_steps(screen.name, ctx, screens), LOWER))
+
+
+def explain(error: ScreenError, ports: tuple[str, ...] = ()) -> tuple[str, tuple[str, ...]]:
     """(causa probable, pasos de menos a más molesto) cuando no se consiguió el modo."""
     return {
         "timeout": ("La tarjeta gráfica no terminó el cambio: su controlador se quedó esperando.",
                     ("Espera un minuto por si se recupera solo.", COMPUTER)),
         "gone": ("El monitor se desconectó durante el cambio y no volvió.",
-                 ("Comprueba que está encendido y en la entrada correcta.", CABLE, MONITOR, PORT, SESSION, COMPUTER)),
+                 ("Comprueba que está encendido y en la entrada correcta.", CABLE, MONITOR, *ports, SESSION,
+                  COMPUTER)),
         "rejected": ("La tarjeta gráfica rechazó ese modo: puede que el cable o el puerto no den para tanto.",
-                     (LOWER, CABLE, PORT, SESSION, COMPUTER)),
+                     (LOWER, CABLE, *ports, SESSION, COMPUTER)),
         "ignored": ("El monitor no llegó a ponerse en ese modo.",
-                    (MONITOR, CABLE, LOWER, SESSION, COMPUTER)),
+                    (MONITOR, CABLE, LOWER, *ports, SESSION, COMPUTER)),
     }.get(error.kind, ("No se pudo hablar con el escritorio (sway).", (SESSION, COMPUTER)))
 
 

@@ -15,9 +15,9 @@ sys.path.insert(0, ROOT)
 
 from gpucontrol import screens
 from gpucontrol.edid import Edid, parse_edid, read_edid
-from gpucontrol.screen_help import apply_or_recover, diagnose, explain
+from gpucontrol.screen_help import absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps
 from gpucontrol.screens import (Context, Mode, Screen, ScreenError, SwayScreens, config_modes, config_text,
-                                layout_commands, plugged_connectors, rearrange)
+                                free_ports, layout_commands, plugged_connectors, rearrange)
 
 FHD, QHD = Mode(1920, 1080, 60000), Mode(2560, 1440, 164983)
 MODES = (FHD, QHD)
@@ -263,6 +263,62 @@ class HelpTest(unittest.TestCase):
                 with open(os.path.join(root, name, "status"), "w") as f:
                     f.write(status + "\n")
             self.assertEqual(plugged_connectors(root), {"HDMI-A-1"})
+
+
+class PortTest(unittest.TestCase):
+    """Un puerto puede fallar con un monitor y servir con otro: hay que decir a cuál pasar el cable."""
+
+    def test_free_ports_of_the_same_card(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, status in (("card0-DP-1", "disconnected"), ("card0-DP-2", "connected"),
+                                 ("card0-DP-10", "disconnected"), ("card0-HDMI-A-1", "disconnected"),
+                                 ("card0-DP-4", "unknown"), ("card0-Writeback-1", "disconnected"),
+                                 ("card1-DP-5", "disconnected"), ("card1-HDMI-A-2", "connected"),
+                                 ("card1-eDP-1", "connected")):
+                os.mkdir(os.path.join(root, name))
+                with open(os.path.join(root, name, "status"), "w") as f:
+                    f.write(status + "\n")
+            ports = free_ports(root)
+            self.assertEqual(ports["DP-2"], ("DP-1", "DP-10", "HDMI-A-1"))
+            self.assertEqual(ports["HDMI-A-2"], ("DP-5",))
+            os.mkdir(os.path.join(root, "card1-DP-2"))   # el mismo nombre en dos tarjetas: no se adivina
+            with open(os.path.join(root, "card1-DP-2", "status"), "w") as f:
+                f.write("connected\n")
+            self.assertNotIn("DP-2", free_ports(root))
+
+    def test_names_the_free_port_then_the_swap(self):
+        layout = pair()
+        steps = port_steps("DP-3", Context(free={"DP-3": ("DP-1", "HDMI-A-1")}), layout)
+        self.assertIn("DP-1", steps[0])
+        self.assertNotIn("HDMI", steps[0])
+        self.assertIn("DP-2", steps[1])
+        self.assertIn("HDMI-A-1", port_steps("DP-3", Context(free={"DP-3": ("HDMI-A-1",)}))[0])
+        self.assertEqual(len(port_steps("DP-3", Context())), 1)   # nada libre ni con quién cambiar: solo el cable
+        self.assertEqual(port_steps("eDP-1", Context(), layout), ())   # la pantalla de un portátil no tiene cable
+
+    def test_every_connection_problem_names_the_port(self):
+        ctx = Context(free={"DP-3": ("DP-1",)})
+        slow = Mode(2560, 1440, 119998)
+        g5 = Screen("DP-3", "A", "A", mode=slow, modes=(slow,),
+                    edid=Edid(native=(2560, 1440), modes=((2560, 1440, 179952),)))
+        basic = Screen("DP-3", "A", "A", mode=Mode(1024, 768, 60000), modes=(Mode(1024, 768, 60000),))
+        ports = port_steps("DP-3", ctx)
+        for steps in (diagnose(g5, ctx).steps, diagnose(basic, ctx).steps, missing("DP-3", ctx).steps,
+                      no_image(g5, ctx).steps, *(explain(ScreenError("x", k), ports)[1] for k in ("gone", "rejected",
+                                                                                                "ignored"))):
+            self.assertIn("DP-1", " ".join(steps))
+
+    def test_no_image_asks_for_the_native_resolution_only_if_needed(self):
+        first = pair()[0]
+        self.assertIn(str(QHD), " ".join(no_image(first, Context()).steps))
+        self.assertNotIn(str(QHD), " ".join(no_image(first.with_mode(QHD), Context()).steps))
+
+    def test_saved_monitor_that_is_not_detected(self):
+        layout = pair()
+        ctx = Context(saved={"Marca M1 1": FHD, "Otra X 9": FHD, "DP-7": FHD}, free={"DP-3": ("DP-1",)})
+        self.assertEqual([p.title for p in absent(layout, ctx)], ["No se detecta Otra X 9"])
+        # si hay uno conectado que no arrancó, puede ser ese: ya tiene su propio aviso
+        self.assertEqual(absent(layout, replace(ctx, plugged=frozenset({"DP-1"}))), [])
 
 
 # Primer bloque real de un ViewSonic VX2757 y de un Samsung Odyssey G5, sin el número de serie

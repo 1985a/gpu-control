@@ -34,6 +34,10 @@ CONFIG_MODE = re.compile(r'^\s*output\s+("[^"]+"|\S+)\s[^#\n]*?\b(?:mode|resolut
                          r"(\d+)x(\d+)(?:@([\d.]+)(?:hz)?)?", re.IGNORECASE | re.MULTILINE)
 
 
+# Conectores con un cable que se puede cambiar de sitio; el resto son pantallas internas o virtuales
+PORT = re.compile(r"(DP|HDMI-A|DVI-[ADI])-(\d+)")
+
+
 class ScreenError(RuntimeError):
     """`kind` dice qué falló: timeout, gone, rejected, ignored o vacío (no se pudo hablar con sway)."""
 
@@ -118,6 +122,7 @@ class Context:
     saved: dict[str, Mode] = field(default_factory=dict)      # identidad o conector → modo guardado
     requested: dict[str, tuple[int, int, float]] = field(default_factory=dict)   # conector → config de sway
     plugged: frozenset[str] = frozenset()                     # conectores con un monitor, según el kernel
+    free: dict[str, tuple[str, ...]] = field(default_factory=dict)   # conector → puertos libres de su tarjeta
 
 
 def config_modes(text: str) -> dict[str, tuple[int, int, float]]:
@@ -200,17 +205,31 @@ def include_line() -> str:
     return "include " + (f"~/{path[len(home):]}" if path.startswith(home) else path)
 
 
-def plugged_connectors(root: str = "/sys/class/drm") -> frozenset[str]:
-    """Conectores en los que el kernel detecta un monitor: card0-DP-3 → DP-3."""
-    found = set()
+def _connectors(root: str) -> list[tuple[str, str, str]]:
+    """(tarjeta, conector, estado) según el kernel: card0-DP-3 → card0, DP-3, connected."""
+    found = []
     for path in glob.glob(os.path.join(root, "card*-*", "status")):
         try:
             with open(path, encoding="ascii") as f:
-                if f.read().strip() == "connected":
-                    found.add(os.path.basename(os.path.dirname(path)).split("-", 1)[1])
+                card, name = os.path.basename(os.path.dirname(path)).split("-", 1)
+                found.append((card, name, f.read().strip()))
         except (OSError, ValueError):
             continue
-    return frozenset(found)
+    return found
+
+
+def plugged_connectors(root: str = "/sys/class/drm") -> frozenset[str]:
+    """Conectores en los que el kernel detecta un monitor."""
+    return frozenset(name for _card, name, status in _connectors(root) if status == "connected")
+
+
+def free_ports(root: str = "/sys/class/drm") -> dict[str, tuple[str, ...]]:
+    """Para cada conector, los puertos sin monitor de su misma tarjeta."""
+    found = [(card, name, status, PORT.fullmatch(name)) for card, name, status in _connectors(root)]
+    free = sorted(((card, m[1], int(m[2]), name) for card, name, status, m in found if m and status == "disconnected"))
+    repeated = Counter(name for _card, name, _status, _m in found)   # con dos tarjetas no se sabe cuál es
+    return {name: tuple(port for c, _kind, _n, port in free if c == card and port != name)
+            for card, name, _status, m in found if m and repeated[name] == 1}
 
 
 class SwayScreens:
@@ -290,7 +309,7 @@ class SwayScreens:
             requested = config_modes(self._read_config())
         except ScreenError:
             requested = {}
-        return Context(saved, requested, plugged_connectors())
+        return Context(saved, requested, plugged_connectors(), free_ports())
 
     # --- guardar para el próximo arranque ---
     def saved(self) -> bool:
@@ -377,7 +396,8 @@ class MockScreens:
         pass
 
     def context(self) -> Context:
-        return Context(self._saved, {"DP-1": (1920, 1080, 75.0)})   # como si se hubieran cruzado los cables
+        return Context(self._saved, {"DP-1": (1920, 1080, 75.0)},   # como si se hubieran cruzado los cables
+                       free={"DP-1": ("DP-3", "HDMI-A-1"), "DP-2": ("DP-3", "HDMI-A-1")})
 
     def saved(self) -> bool:
         return bool(self._saved)

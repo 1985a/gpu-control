@@ -54,7 +54,12 @@ include ~/.config/gpu-control/monitores.conf
 Si un monitor no está como debería (por ejemplo, porque se cambió el cable de puerto), la página lo avisa y
 **Corregir** lo arregla. Cuando no toma el modo, le corta la señal un momento y después prueba frecuencias más
 bajas; si aun así no lo consigue, vuelve a como estaba y explica la causa probable y qué hacer, de menos a más
-molesto: cable, monitor, cerrar la sesión o reiniciar el equipo.
+molesto: cable, monitor, puerto, cerrar la sesión o reiniciar el equipo.
+
+A veces un puerto falla con un monitor y sirve con otro. Los avisos de conexión dicen qué puertos de la misma tarjeta
+están sin monitor o con cuál intercambiar el cable. El programa no puede saber si el panel muestra imagen: si está en
+negro o se ve raro, **¿No se ve bien?** da los pasos sin cambiar nada. También avisa cuando un monitor guardado
+no aparece en ningún puerto.
 
 En KDE Plasma, GNOME y otros escritorios usa sus propios ajustes de pantalla.
 

@@ -12,8 +12,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from .common import badge, clear, icon, icon_button, icon_pill, label, page_box, page_header
-from .screen_help import Problem, apply_or_recover, diagnose, explain, missing
-from .screens import Screen, ScreenError, include_line, open_screens, rearrange
+from .screen_help import Problem, absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps
+from .screens import Context, Screen, ScreenError, include_line, open_screens, rearrange
 
 if TYPE_CHECKING:
     from .app import MainWindow
@@ -87,7 +87,7 @@ def features_view(screen: Screen) -> Gtk.Expander:
 class ScreenPanel(Gtk.Box):
     """Un monitor: qué usa ahora y qué puede usar."""
 
-    def __init__(self, screen: Screen, problem: Problem | None, on_apply, opened: set[str]):
+    def __init__(self, screen: Screen, problem: Problem | None, on_apply, on_help, opened: set[str]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, css_classes=["panel"])
         self.screen = screen
         head = Gtk.Box(spacing=14)
@@ -115,6 +115,10 @@ class ScreenPanel(Gtk.Box):
         self.size_dd = self._dropdown(row, "Resolución", [f"{w}×{h}" for w, h in self.sizes])
         self.rate_dd = self._dropdown(row, "Frecuencia", [])
         row.append(Gtk.Box(hexpand=True))
+        self.help_button = icon_button("¿No se ve bien?", "gpuc-warn-symbolic", valign=Gtk.Align.END,
+                                       tooltip_text="Qué hacer si está en negro o se ve raro")
+        self.help_button.connect("clicked", lambda *_: on_help(screen))
+        row.append(self.help_button)
         self.button = icon_button("Aplicar", "gpuc-ok-symbolic", ["big-button", "suggested-action"],
                                   valign=Gtk.Align.END)
         self.button.connect("clicked", lambda *_: on_apply(screen, self.selected()))
@@ -211,18 +215,20 @@ class ScreensPage(Gtk.ScrolledWindow):
                 self._shown = None
                 self._show_empty("No se pudieron leer los monitores.", str(e))
             return
-        absent = context.plugged - {s.name for s in screens}
+        unused = context.plugged - {s.name for s in screens}
         # al cambiar de modo un monitor se desconecta un instante: solo cuenta si falta dos veces seguidas
-        gone, self._missing = absent & self._missing, absent
+        gone, self._missing = unused & self._missing, unused
         state = (screens, context, gone)
         if state == self._shown and not force:
             return
         self._shown = state
         clear(self.list)
         for s in screens:
-            self.list.append(ScreenPanel(s, diagnose(s, context), self._apply, self._opened))
+            self.list.append(ScreenPanel(s, diagnose(s, context, screens), self._apply, self._help, self._opened))
         for name in sorted(gone):
-            self.list.append(notice(missing(name)))
+            self.list.append(notice(missing(name, context, screens)))
+        for problem in absent(screens, context):
+            self.list.append(notice(problem))
         self._update_note()
 
     def _update_note(self) -> None:
@@ -294,15 +300,30 @@ class ScreensPage(Gtk.ScrolledWindow):
 
         self._run(work, done)
 
-    def _explain(self, screen: Screen, mode, error: ScreenError) -> None:
-        cause, steps = explain(error)
-        dialog = Adw.AlertDialog(heading=f"No se consiguió {mode}",
-                                 body=f"{screen.title} ({screen.name}). {cause}", prefer_wide_layout=True)
+    @staticmethod
+    def _steps_dialog(heading: str, body: str, steps, detail: str = "") -> Adw.AlertDialog:
+        dialog = Adw.AlertDialog(heading=heading, body=body, prefer_wide_layout=True)
         help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         help_box.append(label("Prueba en este orden:", ["limiter-title"]))
         help_box.append(label(steps_text(steps), wrap=True))
-        help_box.append(label(f"Detalle: {error}", ["small-dim"], wrap=True))
+        if detail:
+            help_box.append(label(detail, ["small-dim"], wrap=True))
         dialog.set_extra_child(help_box)
+        return dialog
+
+    def _help(self, screen: Screen) -> None:
+        """Solo explica: no cambia nada en los monitores."""
+        screens, context, _gone = self._shown
+        problem = no_image(screen, context, screens)
+        dialog = self._steps_dialog(problem.title, problem.detail, problem.steps)
+        dialog.add_response("close", "Cerrar")
+        dialog.present(self.win)
+
+    def _explain(self, screen: Screen, mode, error: ScreenError) -> None:
+        screens, context, _gone = self._shown or ([], Context(), None)
+        cause, steps = explain(error, port_steps(screen.name, context, screens))
+        dialog = self._steps_dialog(f"No se consiguió {mode}", f"{screen.title} ({screen.name}). {cause}", steps,
+                                    f"Detalle: {error}")
         dialog.add_response("close", "Cerrar")
         dialog.add_response("retry", "Volver a intentarlo")
         dialog.set_response_appearance("retry", Adw.ResponseAppearance.SUGGESTED)
