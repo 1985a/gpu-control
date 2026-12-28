@@ -89,8 +89,9 @@ class KdeScreens(OtherDesktop):
         return screens
 
     def _change(self, before: list[Screen], after: list[Screen]) -> None:
-        ids = {(o["name"], self._mode(m)): m["id"]
-               for o in run_json("kscreen-doctor", "-j")["outputs"] for m in o["modes"]}
+        outputs = run_json("kscreen-doctor", "-j")["outputs"]
+        ids = {(o["name"], self._mode(m)): m["id"] for o in outputs for m in o["modes"]}
+        wide = {o["name"] for o in outputs if "wcg" in o}
         args = []
         for c in changes(before, after):
             if c.mode:
@@ -101,6 +102,9 @@ class KdeScreens(OtherDesktop):
                 args.append(f"output.{c.name}.position.{c.x},{c.y}")
             if c.vrr is not None:
                 args.append(f"output.{c.name}.vrrpolicy.{'automatic' if c.vrr else 'never'}")
+            if c.hdr is not None:   # como el interruptor de Plasma: HDR y gama de color amplia a la vez
+                args += [f"output.{c.name}.{what}.{'enable' if c.hdr else 'disable'}"
+                         for what in ("hdr", "wcg") if what == "hdr" or c.name in wide]
         run_tool("kscreen-doctor", *args, timeout=COMMAND_TIMEOUT)
 
 
@@ -110,7 +114,8 @@ class GnomeScreens(OtherDesktop):
     note = tk("GNOME recuerda estos cambios para las próximas sesiones cuando los conservas en su aviso.")
     asks = True
     BUS = "org.gnome.Mutter.DisplayConfig"
-    PERSISTENT, PHYSICAL, BT2100 = 2, 2, 1
+    PERSISTENT, PHYSICAL = 2, 2
+    SDR, BT2100 = 0, 1   # modos de color
 
     def _call(self, method: str, args=None, timeout: float = 5):
         from gi.repository import Gio, GLib
@@ -179,6 +184,9 @@ class GnomeScreens(OtherDesktop):
                 keep = {key: GLib.Variant("u", about[key]) for key in ("color-mode", "rgb-range") if key in about}
                 if "is-underscanning" in about:
                     keep["enable_underscanning"] = GLib.Variant("b", about["is-underscanning"])
+                hdr = wanted[name].hdr_on if name in wanted else None
+                if hdr is not None and hdr != (about.get("color-mode") == self.BT2100):
+                    keep["color-mode"] = GLib.Variant("u", self.BT2100 if hdr else self.SDR)
                 outputs.append((name, raw[0], keep))
             areas.append((x, y, scale, transform, primary, outputs))
         options = {}

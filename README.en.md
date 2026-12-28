@@ -26,10 +26,10 @@ The screenshots use simulated data.
 - **Control and OC**: power limit, core and memory offsets, and automatic, fixed or curve-based fans (drag points,
   double-click adds, right-click removes) with hysteresis. It shows how many fan channels the card reports and the
   speed of each one (one channel can drive several fans). Profiles can be saved and applied at system startup.
-- **Displays**: resolution, refresh rate and VRR of each display, offering only what it supports. Works on Sway,
+- **Displays**: resolution, refresh rate, VRR and HDR of each display, offering only what it supports. Works on Sway,
   KDE Plasma, GNOME and desktops compatible with `wlr-randr` (Hyprland, labwc, Wayfire…). If you do not confirm
   within 15 seconds, it goes back to the previous mode. It also shows what each display supports and whether VRR and
-  HDR are on, off or not supported. HDR is read-only.
+  HDR are on, off or not supported, and turns them on or off.
 - **Processes**: which programs use the GPU and how much VRAM.
 
 ## Language
@@ -55,15 +55,15 @@ computer.
 
 The “Displays” page needs no password. It uses what each desktop provides:
 
-| Desktop | How | Remembered? | VRR |
-|---|---|---|---|
-| Sway | its socket | Yes, in a GPU Control file | on or off |
-| KDE Plasma | `kscreen-doctor` (`libkscreen` package) | Yes, by Plasma | automatic (full screen) or off |
-| GNOME | Mutter's D-Bus | Yes, once you keep it in GNOME's prompt | if GNOME offers it for that display |
-| Hyprland, labwc, Wayfire… | `wlr-randr` | No, it lasts for the session | on or off |
+| Desktop | How | Remembered? | VRR | HDR |
+|---|---|---|---|---|
+| Sway | its socket | Yes, in a GPU Control file | on or off | yes, with the Vulkan renderer |
+| KDE Plasma | `kscreen-doctor` (`libkscreen` package) | Yes, by Plasma | automatic (full screen) or off | yes, together with wide color gamut |
+| GNOME | Mutter's D-Bus | Yes, once you keep it in GNOME's prompt | if GNOME offers it for that display | if GNOME offers it for that display |
+| Hyprland, labwc, Wayfire… | `wlr-randr` | No, it lasts for the session | on or off | no, the tool does not allow it |
 
 **What has been tested:** Sway is used daily with two real displays. On KDE Plasma, GNOME and with `wlr-randr`, reading
-and rearranging displays was tested with the real programs on virtual screens; changing VRR, only with simulated
+and rearranging displays was tested with the real programs on virtual screens; changing VRR or HDR, only with simulated
 responses, because those screens do not have it. Hyprland, labwc and Wayfire have not been tested. If you use one of
 them, tell us how it went in [Issues](https://github.com/1985a/gpu-control/issues).
 
@@ -80,6 +80,11 @@ include ~/.config/gpu-control/monitores.conf
 
 VRR is saved along with the mode and turned on a few seconds after login. If your configuration already changes
 `adaptive_sync`, remove those lines so they do not conflict.
+
+The **Turn HDR on** button only appears on displays that support it, when the desktop offers it. On Sway, start the
+session with `WLR_RENDERER=vulkan` and do not set an ICC color profile on that display. Once confirmed, it is saved as
+`output … hdr on` or `hdr off`; if your configuration already changes `hdr` from an `exec` line, remove it: it runs later
+and would override what was saved. With HDR on, the desktop and anything that is not HDR may look slightly dull.
 
 If a display is not as it should be (for example, because its cable was moved to another port), the page says so and
 **Fix** corrects it. If a mode cannot be set, it goes back to how it was and explains the likely cause and what to try.

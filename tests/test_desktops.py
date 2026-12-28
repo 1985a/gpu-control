@@ -64,6 +64,16 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(self.sent(kde, [replace(turned, vrr_on=False)]),
                          ("kscreen-doctor", "output.DP-1.vrrpolicy.never"))
 
+    def test_kde_hdr(self):
+        self.reply = {"outputs": [kde_output(hdr=False, wcg=False)]}
+        s, = KdeScreens().screens()
+        self.assertEqual(self.sent(KdeScreens(), [replace(s, hdr_on=True)]),
+                         ("kscreen-doctor", "output.DP-1.hdr.enable", "output.DP-1.wcg.enable"))
+        self.reply = {"outputs": [kde_output(hdr=True)]}
+        s, = KdeScreens().screens()
+        self.assertEqual(self.sent(KdeScreens(), [replace(s, hdr_on=False)]),
+                         ("kscreen-doctor", "output.DP-1.hdr.disable"))
+
     def test_kde_name_from_the_monitor(self):
         self.reply = {"outputs": [kde_output()]}
         with mock.patch.object(desktops, "read_edid", return_value=Edid(name="Odyssey G5")):
@@ -97,12 +107,13 @@ class GnomeTest(unittest.TestCase):
         self.addCleanup(p.stop)
         self.gnome, self.sent = GnomeScreens(), []
         self.gnome._call = self.call
-        self.current = "a"
+        self.current, self.color = "a", 1
 
     def call(self, method, args=None, _timeout=5):
         if method == "ApplyMonitorsConfig":
             self.sent.append(args.unpack())
-            self.current = args.unpack()[2][0][5][0][1]
+            _name, self.current, about = args.unpack()[2][0][5][0]
+            self.color = about["color-mode"]
             return None
 
         def mode(ident, hz, variable):
@@ -111,7 +122,7 @@ class GnomeTest(unittest.TestCase):
                     {**about, **({"refresh-rate-mode": "variable"} if variable else {})})
         g5 = ("DP-1", "SAM", "Odyssey G5", "1")
         modes = [mode("a", 59.951, False), mode("b", 119.998, False), mode("b+vrr", 119.998, True)]
-        about = {"color-mode": 1, "supported-color-modes": [0, 1], "rgb-range": 1}
+        about = {"color-mode": self.color, "supported-color-modes": [0, 1], "rgb-range": 1}
         return (7, [(g5, modes, about)], [(0, 0, 1.25, 0, True, [g5], {})],
                 {"layout-mode": 1, "supports-changing-layout-mode": True})
 
@@ -130,6 +141,13 @@ class GnomeTest(unittest.TestCase):
         self.assertEqual((now.mode, now.vrr_on), (FAST, True))
         self.gnome.apply([replace(now, vrr_on=False)])
         self.assertEqual(self.sent[1][2][0][5][0][1], "b")
+
+    def test_hdr_off_and_on(self):
+        for on, color in ((False, 0), (True, 1)):
+            s, = self.gnome.screens()
+            self.gnome.apply([replace(s, hdr_on=on)])
+            self.assertEqual(self.sent[-1][2][0][5], [("DP-1", "a", {"color-mode": color, "rgb-range": 1})])
+            self.assertEqual(self.gnome.screens()[0].hdr_on, on)
 
     def test_mode_without_variable_variant(self):
         self.current = "b+vrr"

@@ -1,4 +1,4 @@
-"""Página «Monitores»: resolución, frecuencia y VRR de cada monitor conectado."""
+"""Página «Monitores»: resolución, frecuencia, VRR y HDR de cada monitor conectado."""
 from __future__ import annotations
 
 import threading
@@ -91,7 +91,7 @@ def features_view(screen: Screen) -> Gtk.Expander:
 class ScreenPanel(Gtk.Box):
     """Un monitor: qué usa ahora y qué puede usar."""
 
-    def __init__(self, screen: Screen, problem: Problem | None, on_apply, on_vrr, on_help,
+    def __init__(self, screen: Screen, problem: Problem | None, on_apply, on_vrr, on_hdr, on_help,
                  opened: set[str]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, css_classes=["panel"])
         self.screen = screen
@@ -118,14 +118,22 @@ class ScreenPanel(Gtk.Box):
                                  "ok" if status.on else "off")
                 pill.set_tooltip_text(status.detail)
                 row.append(pill)
+            row.append(Gtk.Box(hexpand=True))
             if screen.vrr_on is not None and screen.vrr is not False:
                 on = not screen.vrr_on
                 self.vrr_button = icon_button(tr("Activar VRR") if on else tr("Desactivar VRR"), "gpuc-util-symbolic",
-                                              hexpand=True, halign=Gtk.Align.END,
                                               tooltip_text=tr("Frecuencia variable: el monitor sigue el ritmo del "
                                                               "juego"))
                 self.vrr_button.connect("clicked", lambda *_: on_vrr(screen, on))
                 row.append(self.vrr_button)
+            if screen.hdr_on is not None and screen.hdr:
+                hdr = not screen.hdr_on
+                self.hdr_button = icon_button(tr("Activar HDR") if hdr else tr("Desactivar HDR"),
+                                              "gpuc-monitor-symbolic",
+                                              tooltip_text=tr("Más brillo y color en juegos y vídeos HDR. Lo demás "
+                                                              "puede verse algo apagado"))
+                self.hdr_button.connect("clicked", lambda *_: on_hdr(screen, hdr))
+                row.append(self.hdr_button)
             self.append(row)
         self.notice = notice(problem, lambda mode: on_apply(screen, mode)) if problem else None
         if self.notice:
@@ -201,7 +209,7 @@ class ScreensPage(Gtk.ScrolledWindow):
         self._countdown = 0
         root = page_box()
         self.set_child(root)
-        root.append(page_header(tr("Monitores"), tr("Resolución, frecuencia y VRR de cada monitor conectado"),
+        root.append(page_header(tr("Monitores"), tr("Resolución, frecuencia, VRR y HDR de cada monitor conectado"),
                                 "gpuc-monitor-symbolic"))
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         root.append(self.list)
@@ -276,8 +284,8 @@ class ScreensPage(Gtk.ScrolledWindow):
         self._shown = state
         clear(self.list)
         for s in screens:
-            self.list.append(ScreenPanel(s, diagnose(s, context, screens), self._apply, self._vrr, self._help,
-                                         self._opened))
+            self.list.append(ScreenPanel(s, diagnose(s, context, screens), self._apply, self._vrr, self._hdr,
+                                         self._help, self._opened))
         for name in sorted(gone):
             self.list.append(notice(missing(name, context, screens)))
         for problem in absent(screens, context):
@@ -354,22 +362,7 @@ class ScreensPage(Gtk.ScrolledWindow):
                      lambda: self._apply(screen, mode))
 
     def _vrr(self, screen: Screen, on: bool) -> None:
-        if self._busy or self._undo:
-            return
-        try:
-            before = self.backend.screens()
-        except ScreenError as e:
-            self.win.toast(tr("No se cambió: {error}", error=e))
-            return
-        after = [replace(s, vrr_on=on) if s.name == screen.name and s.active else s for s in before]
-        if after == before:
-            self.update(force=True)
-            return
         power = self._power()
-
-        def work():
-            self.backend.apply(after)
-            return after
 
         def result() -> str:
             now = self._power()
@@ -379,8 +372,33 @@ class ScreensPage(Gtk.ScrolledWindow):
                             before=fmt(power, " W"), now=fmt(now, " W")))
             return f"{screen.title}: {tr('VRR activado') if on else tr('VRR desactivado')}{use}"
 
-        self._change(screen, before, work, tr("activar el VRR") if on else tr("desactivar el VRR"), result,
+        self._switch(screen, {"vrr_on": on}, tr("activar el VRR") if on else tr("desactivar el VRR"), result,
                      lambda: self._vrr(screen, on))
+
+    def _hdr(self, screen: Screen, on: bool) -> None:
+        self._switch(screen, {"hdr_on": on}, tr("activar el HDR") if on else tr("desactivar el HDR"),
+                     lambda: f"{screen.title}: {tr('HDR activado') if on else tr('HDR desactivado')}",
+                     lambda: self._hdr(screen, on))
+
+    def _switch(self, screen: Screen, wanted: dict[str, bool], goal: str, result, retry) -> None:
+        """Enciende o apaga el VRR o el HDR de un monitor."""
+        if self._busy or self._undo:
+            return
+        try:
+            before = self.backend.screens()
+        except ScreenError as e:
+            self.win.toast(tr("No se cambió: {error}", error=e))
+            return
+        after = [replace(s, **wanted) if s.name == screen.name and s.active else s for s in before]
+        if after == before:
+            self.update(force=True)
+            return
+
+        def work():
+            self.backend.apply(after)
+            return after
+
+        self._change(screen, before, work, goal, result, retry)
 
     def _power(self) -> float | None:
         sample = getattr(self.win, "last_sample", None)
@@ -506,8 +524,9 @@ class ScreensPage(Gtk.ScrolledWindow):
             return
         before, self._undo = self._undo, None
         try:
-            self.backend.save(self._applied, frozenset(
-                c.name for c in changes(before, self._applied) if c.vrr is not None))
+            made = changes(before, self._applied)
+            self.backend.save(self._applied, frozenset(c.name for c in made if c.vrr is not None),
+                              frozenset(c.name for c in made if c.hdr is not None))
             included = self.backend.is_included()
         except (OSError, ScreenError) as e:
             self.win.toast(tr("Cambiado, pero no se pudo guardar: {error}", error=e))

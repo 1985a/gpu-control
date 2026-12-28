@@ -385,6 +385,40 @@ class VrrTest(unittest.TestCase):
             self.assertIn('\\"DP-1\\" adaptive_sync on', text)
 
 
+class HdrTest(unittest.TestCase):
+    """Cambiar el HDR en sway y guardarlo."""
+
+    def screens(self, on):
+        return screens.parse_outputs([output("DP-3", 0, features={"hdr": True}, hdr=on), output("DP-2", 1920, "2")])
+
+    def test_command_only_touches_hdr(self):
+        self.assertEqual(layout_commands(self.screens(False), self.screens(True)), "output DP-3 hdr on")
+        self.assertEqual(layout_commands(self.screens(True), self.screens(False)), "output DP-3 hdr off")
+
+    def test_says_when_it_is_not_taken(self):
+        sway = SwayScreens()
+        with (mock.patch.object(screens, "SETTLE", 0.2), mock.patch.object(sway, "_command"),
+              mock.patch.object(sway, "screens", return_value=self.screens(False)),
+              self.assertRaises(ScreenError) as e):
+            sway.apply(self.screens(True))
+        self.assertEqual(e.exception.kind, "hdr")
+        self.assertIn("HDR", explain(e.exception)[0])
+
+    def test_saved_only_where_it_was_changed(self):
+        self.assertNotIn("hdr", config_text(self.screens(True)))   # manda la configuración de sway
+        on = config_text(self.screens(True), hdr=frozenset({"DP-3"}))
+        self.assertIn('output "Marca M1 1" hdr on\n', on)
+        self.assertEqual(config_text(self.screens(True), on), on)   # un cambio de modo posterior no lo olvida
+        off = config_text(self.screens(False), on, hdr=frozenset({"DP-3"}))
+        self.assertIn('output "Marca M1 1" hdr off\n', off)
+        self.assertNotIn("hdr on", off)
+
+    def test_vrr_and_hdr_are_saved_apart(self):
+        both = config_text(self.screens(True), 'output "Marca M1 1" adaptive_sync off\n', hdr=frozenset({"DP-3"}))
+        self.assertIn("adaptive_sync off", both)
+        self.assertIn("hdr on", both)
+
+
 class SignalTest(unittest.TestCase):
     """Si el VRR y el HDR están activos, no solo si el monitor los admite."""
 

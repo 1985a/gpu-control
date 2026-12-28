@@ -34,6 +34,7 @@ SAFE_ID = re.compile(r"[\w .()/+&:-]+")
 SAVED_LINE = re.compile(r'output "([^"]+)" mode (\d+)x(\d+)@(\d+)\.(\d{3})Hz pos -?\d+ -?\d+')
 SAVED_VRR = re.compile(r'''^(?:output "([^"]+)" adaptive_sync off|exec_always sh -c 'sleep \d+; swaymsg -q '''
                        r'''"output \\"([^"\\]+)\\" adaptive_sync on"')$''', re.MULTILINE)
+SAVED_HDR = re.compile(r'^output "([^"]+)" hdr (?:on|off)$', re.MULTILINE)
 VRR_DELAY = 15   # s desde que empieza la sesión
 # output <nombre> … mode|res|resolution [--custom] <ancho>x<alto>[@<Hz>]
 CONFIG_MODE = re.compile(r'^\s*output\s+("[^"]+"|\S+)\s[^#\n]*?\b(?:mode|resolution|res)\s+(?:--custom\s+)?'
@@ -195,6 +196,7 @@ class Change:
     mode: Mode | None = None
     moved: bool = False
     vrr: bool | None = None
+    hdr: bool | None = None
 
 
 def changes(before: list[Screen], after: list[Screen]) -> list[Change]:
@@ -207,8 +209,9 @@ def changes(before: list[Screen], after: list[Screen]) -> list[Change]:
         mode = s.mode if prev is None or prev.mode != s.mode else None
         moved = prev is None or (prev.x, prev.y) != (s.x, s.y)
         vrr = s.vrr_on if prev is None or prev.vrr_on != s.vrr_on else None
-        if mode or moved or vrr is not None:
-            found.append(Change(s.name, s.x, s.y, mode, moved, vrr))
+        hdr = s.hdr_on if prev is None or prev.hdr_on != s.hdr_on else None
+        if mode or moved or vrr is not None or hdr is not None:
+            found.append(Change(s.name, s.x, s.y, mode, moved, vrr, hdr))
     return found
 
 
@@ -221,6 +224,8 @@ def layout_commands(before: list[Screen], after: list[Screen]) -> str:
             what += f" pos {c.x} {c.y}"
         if c.vrr is not None:
             what += f" adaptive_sync {'on' if c.vrr else 'off'}"
+        if c.hdr is not None:
+            what += f" hdr {'on' if c.hdr else 'off'}"
         commands.append(f"output {c.name}{what}")
     return "; ".join(commands)
 
@@ -233,12 +238,14 @@ def vrr_line(target: str, on: bool) -> str:
     return f"exec_always sh -c 'sleep {VRR_DELAY}; swaymsg -q \"output \\\"{target}\\\" adaptive_sync on\"'"
 
 
-def config_text(screens: list[Screen], previous: str = "", vrr: frozenset[str] = frozenset()) -> str:
-    """Contenido del archivo guardado. Conserva los monitores que ahora no están conectados. El VRR solo se
-    escribe en los de `vrr` (conectores): en los demás manda la configuración de sway."""
+def config_text(screens: list[Screen], previous: str = "", vrr: frozenset[str] = frozenset(),
+                hdr: frozenset[str] = frozenset()) -> str:
+    """Contenido del archivo guardado. Conserva los monitores que ahora no están conectados. El VRR y el HDR solo
+    se escriben en los de `vrr` y `hdr` (conectores): en los demás manda la configuración de sway."""
     repeated = Counter(s.ident for s in screens)
     lines = {m[1]: m[0] for m in SAVED_LINE.finditer(previous)}
     vrr_lines = {m[1] or m[2]: m[0] for m in SAVED_VRR.finditer(previous)}
+    hdr_lines = {m[1]: m[0] for m in SAVED_HDR.finditer(previous)}
     for s in screens:
         # sin una identidad única y segura solo queda el conector
         target = s.ident if repeated[s.ident] == 1 and SAFE_ID.fullmatch(s.ident) else s.name
@@ -246,11 +253,16 @@ def config_text(screens: list[Screen], previous: str = "", vrr: frozenset[str] =
             lines.pop(stale, None)
             if s.name in vrr:
                 vrr_lines.pop(stale, None)
+            if s.name in hdr:
+                hdr_lines.pop(stale, None)
         if s.active and s.mode:
             lines[target] = f'output "{target}" mode {s.mode.command} pos {s.x} {s.y}'
             if s.name in vrr and s.vrr_on is not None:
                 vrr_lines[target] = vrr_line(target, s.vrr_on)
-    return HEADER + "".join(f"{line}\n" for line in (*lines.values(), *vrr_lines.values()))
+            if s.name in hdr and s.hdr_on is not None:
+                hdr_lines[target] = f'output "{target}" hdr {"on" if s.hdr_on else "off"}'
+    return HEADER + "".join(f"{line}\n" for line in (*lines.values(), *hdr_lines.values(),
+                                                  *vrr_lines.values()))
 
 
 def include_line() -> str:
@@ -304,7 +316,7 @@ class Desktop:
         raise NotImplementedError
 
     def apply(self, after: list[Screen]) -> None:
-        """Aplica la disposición y comprueba que cada monitor adoptó su modo y su VRR."""
+        """Aplica la disposición y comprueba que cada monitor adoptó su modo, su VRR y su HDR."""
         before = self.screens()
         pending = changes(before, after)
         if not pending:
@@ -312,16 +324,20 @@ class Desktop:
         self._change(before, after)
         modes = {s.name: s.mode for s in after if s.active and s.mode}
         vrr = {c.name: c.vrr for c in pending if c.vrr is not None}
+        hdr = {c.name: c.hdr for c in pending if c.hdr is not None}
         deadline = time.monotonic() + SETTLE
         while True:   # el escritorio puede responder antes de terminar el cambio
             now = {s.name: s for s in self.screens()}
             wrong = [name for name, mode in modes.items() if name not in now or now[name].mode != mode]
             stuck = [name for name, on in vrr.items() if name in now and now[name].vrr_on != on]
-            if not wrong and not stuck:
+            sdr = [name for name, on in hdr.items() if name in now and now[name].hdr_on != on]
+            if not wrong and not stuck and not sdr:
                 return
             if time.monotonic() > deadline:
-                if not wrong:
+                if not wrong and stuck:
                     raise ScreenError(tr("{names} no aceptó el cambio de VRR", names=", ".join(stuck)), "vrr")
+                if not wrong:
+                    raise ScreenError(tr("{names} no aceptó el cambio de HDR", names=", ".join(sdr)), "hdr")
                 kind = "ignored" if all(name in now for name in wrong) else "gone"
                 raise ScreenError(tr("{names} no adoptó el modo pedido", names=", ".join(wrong)), kind)
             time.sleep(0.1)
@@ -332,8 +348,9 @@ class Desktop:
     def saved(self) -> bool:
         return False
 
-    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset()) -> None:
-        """`vrr`: conectores en los que se cambió el VRR."""
+    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset(),
+             hdr: frozenset[str] = frozenset()) -> None:
+        """`vrr` y `hdr`: conectores en los que se cambió cada uno."""
 
     def forget(self) -> None:
         pass
@@ -427,8 +444,9 @@ class SwayScreens(Desktop):
             f.write(text)
         os.replace(tmp, SAVED_FILE)
 
-    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset()) -> None:
-        self._write(config_text(screens, self._read_saved(), vrr))
+    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset(),
+             hdr: frozenset[str] = frozenset()) -> None:
+        self._write(config_text(screens, self._read_saved(), vrr, hdr))
 
     def forget(self) -> None:
         self._write(HEADER)   # vacío y no borrado: la línea include sigue siendo válida
@@ -502,7 +520,7 @@ class MockScreens(Desktop):
     def saved(self) -> bool:
         return bool(self._saved)
 
-    def save(self, screens, vrr=frozenset()) -> None:
+    def save(self, screens, vrr=frozenset(), hdr=frozenset()) -> None:
         self._saved = {s.ident: s.mode for s in screens}
 
     def forget(self) -> None:

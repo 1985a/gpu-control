@@ -52,7 +52,7 @@ def signal_status(screen: Screen) -> list[Status]:
     if screen.hdr_on:
         found.append(Status(tr("HDR activo"), tr("El escritorio le envía la imagen en HDR."), True))
     elif screen.hdr:
-        found.append(Status(tr("HDR apagado"), tr("El monitor lo admite. Se activa en los ajustes del escritorio.")))
+        found.append(Status(tr("HDR apagado"), tr("El monitor lo admite. La imagen es SDR, la normal.")))
     elif screen.edid and screen.edid.hdr:
         found.append(Status(tr("HDR no disponible en esta sesión"),
                             tr("El monitor lo admite, pero el escritorio no lo ofrece ahora. "
@@ -187,6 +187,10 @@ def explain(error: ScreenError, ports: tuple[str, ...] = ()) -> tuple[str, tuple
         "vrr": (tr("El monitor o la tarjeta gráfica no aceptaron el cambio de VRR."),
                 (tr("En el menú del propio monitor, activa FreeSync, G-Sync o Adaptive-Sync."), CABLE, *ports, SESSION,
                  COMPUTER)),
+        "hdr": (tr("El monitor, la tarjeta gráfica o el escritorio no aceptaron el cambio de HDR."),
+                (tr("En el menú del propio monitor, activa HDR si tiene esa opción."),
+                 tr("En Sway, el HDR necesita el renderizador Vulkan y no admite un perfil de color ICC a la vez."),
+                 CABLE, *ports, SESSION, COMPUTER)),
     }.get(error.kind, (tr("No se pudo hablar con el escritorio."), (SESSION, COMPUTER)))
 
 

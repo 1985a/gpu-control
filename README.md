@@ -26,11 +26,11 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
   Muestra cuántos canales de ventilador declara la tarjeta y la velocidad de cada uno (un canal
   puede mover varios ventiladores).
   Perfiles guardables y opción de aplicarlos al iniciar el sistema.
-- **Monitores**: resolución, frecuencia y VRR de cada monitor, solo con lo que admite. En Sway, KDE Plasma, GNOME y los
+- **Monitores**: resolución, frecuencia, VRR y HDR de cada monitor, solo con lo que admite. En Sway, KDE Plasma, GNOME y los
   escritorios compatibles con `wlr-randr` (Hyprland, labwc, Wayfire…).
   Si no confirmas en 15 segundos, vuelve al modo anterior. También muestra lo que aguanta cada uno:
   resolución nativa, todas sus frecuencias, HDR, sincronización adaptativa, color y tamaño.
-  Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles. El HDR solo se lee.
+  Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles, y los enciende o apaga.
 - **Procesos**: qué programas usan la GPU y cuánta VRAM.
 
 ## Idioma
@@ -55,15 +55,15 @@ como estén hasta **Restablecer de fábrica** o reiniciar el equipo.
 
 La página «Monitores» no necesita contraseña. Usa lo que ofrece cada escritorio:
 
-| Escritorio | Cómo | ¿Se recuerda? | VRR |
-|---|---|---|---|
-| Sway | su socket | Sí, en un archivo de GPU Control | encendido o apagado |
-| KDE Plasma | `kscreen-doctor` (paquete `libkscreen`) | Sí, lo hace Plasma | automático (a pantalla completa) o apagado |
-| GNOME | D-Bus de Mutter | Sí, al conservarlo en el aviso de GNOME | si GNOME lo ofrece para ese monitor |
-| Hyprland, labwc, Wayfire… | `wlr-randr` | No, dura la sesión | encendido o apagado |
+| Escritorio | Cómo | ¿Se recuerda? | VRR | HDR |
+|---|---|---|---|---|
+| Sway | su socket | Sí, en un archivo de GPU Control | encendido o apagado | sí, con el renderizador Vulkan |
+| KDE Plasma | `kscreen-doctor` (paquete `libkscreen`) | Sí, lo hace Plasma | automático (a pantalla completa) o apagado | sí, junto con la gama de color amplia |
+| GNOME | D-Bus de Mutter | Sí, al conservarlo en el aviso de GNOME | si GNOME lo ofrece para ese monitor | si GNOME lo ofrece para ese monitor |
+| Hyprland, labwc, Wayfire… | `wlr-randr` | No, dura la sesión | encendido o apagado | no, la herramienta no lo permite |
 
 **Qué está probado:** en Sway se usa a diario con dos monitores reales. En KDE Plasma, GNOME y con `wlr-randr`, leer y
-recolocar los monitores se probó con los programas reales en pantallas virtuales; cambiar el VRR, solo con respuestas
+recolocar los monitores se probó con los programas reales en pantallas virtuales; cambiar el VRR o el HDR, solo con respuestas
 simuladas, porque esas pantallas no lo tienen. Hyprland, labwc y Wayfire no se han probado. Si lo usas en uno de ellos,
 cuenta cómo te fue en [Issues](https://github.com/1985a/gpu-control/issues).
 
@@ -72,6 +72,11 @@ al activarlo, la confirmación muestra el consumo de antes y el de ahora.
 
 En Sway, al cambiar el VRR se guarda junto con el modo y se enciende unos segundos después de entrar. Si tu configuración
 ya cambia `adaptive_sync` por su cuenta, quita esas líneas para que no se contradigan.
+
+El botón **Activar HDR** sale solo en los monitores que lo admiten y cuando el escritorio lo ofrece. En Sway hace falta
+iniciar la sesión con `WLR_RENDERER=vulkan` y no tener un perfil de color ICC en ese monitor. Al confirmarlo se guarda
+como `output … hdr on` u `hdr off`; si tu configuración ya cambia `hdr` con una línea `exec`, quítala: se ejecuta después
+y mandaría sobre lo guardado. Con el HDR activo, el escritorio y lo que no es HDR pueden verse algo apagados.
 
 Al cambiar la resolución de un monitor corre los que tiene a la derecha o debajo, para que no se solapen ni quede un
 hueco. En Sway, lo que confirmas se guarda en
