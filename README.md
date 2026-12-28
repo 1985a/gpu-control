@@ -52,6 +52,11 @@ La página «Monitores» no necesita contraseña. Usa lo que ofrece cada escrito
 | GNOME | D-Bus de Mutter | Sí, al conservarlo en el aviso de GNOME | si GNOME lo ofrece para ese monitor |
 | Hyprland, labwc, Wayfire… | `wlr-randr` | No, dura la sesión | encendido o apagado |
 
+**Qué está probado:** en Sway se usa a diario con dos monitores reales. En KDE Plasma, GNOME y con `wlr-randr`, leer y
+recolocar los monitores se probó con los programas reales en pantallas virtuales; cambiar el VRR, solo con respuestas
+simuladas, porque esas pantallas no lo tienen. Hyprland, labwc y Wayfire no se han probado. Si lo usas en uno de ellos,
+cuenta cómo te fue en [Issues](https://github.com/1985a/gpu-control/issues).
+
 Con el VRR activo, algunas tarjetas NVIDIA dejan la memoria a la máxima velocidad y gastan mucho más en reposo. Por eso,
 al activarlo, la confirmación muestra el consumo de antes y el de ahora.
 
