@@ -39,19 +39,21 @@ def signal_status(screen: Screen) -> list[Status]:
         return []
     found = []
     if screen.vrr_on:
-        found.append(Status("VRR activo", "El monitor puede ajustar su frecuencia a los fotogramas.", True))
+        found.append(Status("VRR automático", "Se usa solo a pantalla completa, como en juegos y vídeos.", True)
+                     if screen.vrr_auto else
+                     Status("VRR activo", "El monitor puede ajustar su frecuencia a los fotogramas.", True))
     elif screen.vrr is False:
         found.append(Status("VRR no compatible", "Este monitor, con esta conexión, no ofrece frecuencia variable."))
     elif screen.vrr_on is False:
-        found.append(Status("VRR apagado", "La frecuencia es fija. Se activa en la configuración de sway "
-                                           "(adaptive_sync)."))
+        found.append(Status("VRR apagado", "La frecuencia es fija."))
     if screen.hdr_on:
         found.append(Status("HDR activo", "El escritorio le envía la imagen en HDR.", True))
     elif screen.hdr:
-        found.append(Status("HDR apagado", "El monitor lo admite. Se activa en la configuración de sway (hdr)."))
+        found.append(Status("HDR apagado", "El monitor lo admite. Se activa en los ajustes del escritorio."))
     elif screen.edid and screen.edid.hdr:
         found.append(Status("HDR no disponible en esta sesión",
-                            "El monitor lo admite, pero sway no lo ofrece ahora: necesita el renderizador Vulkan."))
+                            "El monitor lo admite, pero el escritorio no lo ofrece ahora. "
+                            "Sway necesita el renderizador Vulkan."))
     elif screen.hdr is False:
         found.append(Status("HDR no compatible", "Este monitor no declara HDR10."))
     return found
@@ -171,7 +173,10 @@ def explain(error: ScreenError, ports: tuple[str, ...] = ()) -> tuple[str, tuple
                      (LOWER, CABLE, *ports, SESSION, COMPUTER)),
         "ignored": ("El monitor no llegó a ponerse en ese modo.",
                     (MONITOR, CABLE, LOWER, *ports, SESSION, COMPUTER)),
-    }.get(error.kind, ("No se pudo hablar con el escritorio (sway).", (SESSION, COMPUTER)))
+        "vrr": ("El monitor o la tarjeta gráfica no aceptaron el cambio de VRR.",
+                ("En el menú del propio monitor, activa FreeSync, G-Sync o Adaptive-Sync.", CABLE, *ports, SESSION,
+                 COMPUTER)),
+    }.get(error.kind, ("No se pudo hablar con el escritorio.", (SESSION, COMPUTER)))
 
 
 def apply_or_recover(backend, after: list[Screen], name: str, pause: float = 2) -> list[Screen]:

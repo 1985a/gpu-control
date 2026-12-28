@@ -1,8 +1,9 @@
-"""Página «Monitores»: resolución y frecuencia de cada monitor conectado."""
+"""Página «Monitores»: resolución, frecuencia y VRR de cada monitor conectado."""
 from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import gi
@@ -11,10 +12,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from .common import badge, clear, icon, icon_button, icon_pill, label, page_box, page_header
+from .common import badge, clear, fmt, icon, icon_button, icon_pill, label, page_box, page_header
+from .desktops import open_screens
 from .screen_help import (Problem, absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps,
                           signal_status)
-from .screens import Context, Screen, ScreenError, include_line, open_screens, rearrange
+from .screens import Context, Screen, ScreenError, changes, include_line, rearrange
 
 if TYPE_CHECKING:
     from .app import MainWindow
@@ -88,7 +90,8 @@ def features_view(screen: Screen) -> Gtk.Expander:
 class ScreenPanel(Gtk.Box):
     """Un monitor: qué usa ahora y qué puede usar."""
 
-    def __init__(self, screen: Screen, problem: Problem | None, on_apply, on_help, opened: set[str]):
+    def __init__(self, screen: Screen, problem: Problem | None, on_apply, on_vrr, on_help,
+                 opened: set[str]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, css_classes=["panel"])
         self.screen = screen
         head = Gtk.Box(spacing=14)
@@ -113,6 +116,13 @@ class ScreenPanel(Gtk.Box):
                                  "ok" if status.on else "off")
                 pill.set_tooltip_text(status.detail)
                 row.append(pill)
+            if screen.vrr_on is not None and screen.vrr is not False:
+                on = not screen.vrr_on
+                self.vrr_button = icon_button("Activar VRR" if on else "Desactivar VRR", "gpuc-util-symbolic",
+                                              hexpand=True, halign=Gtk.Align.END,
+                                              tooltip_text="Frecuencia variable: el monitor sigue el ritmo del juego")
+                self.vrr_button.connect("clicked", lambda *_: on_vrr(screen, on))
+                row.append(self.vrr_button)
             self.append(row)
         self.notice = notice(problem, lambda mode: on_apply(screen, mode)) if problem else None
         if self.notice:
@@ -176,18 +186,19 @@ class ScreensPage(Gtk.ScrolledWindow):
     def __init__(self, win: MainWindow):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.win = win
-        self.backend = open_screens(win.backend.mock)
+        self.backend, hint = open_screens(win.backend.mock)
         self._shown = None   # (monitores, contexto, sin arrancar) de lo que está dibujado
         self._missing = frozenset()
         self._opened: set[str] = set()   # monitores con las características desplegadas
         self._last = 0.0
+        self._reading = self._again = False
         self._busy = False
         self._undo: list[Screen] | None = None   # disposición a la que volver mientras no se confirme
         self._applied: list[Screen] = []         # la conseguida, que se guarda al confirmar
         self._countdown = 0
         root = page_box()
         self.set_child(root)
-        root.append(page_header("Monitores", "Resolución y frecuencia de cada monitor conectado",
+        root.append(page_header("Monitores", "Resolución, frecuencia y VRR de cada monitor conectado",
                                 "gpuc-monitor-symbolic"))
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         root.append(self.list)
@@ -200,8 +211,7 @@ class ScreensPage(Gtk.ScrolledWindow):
         foot.append(self.forget_btn)
         root.append(foot)
         if self.backend is None:
-            self._show_empty("Aquí solo se pueden cambiar los monitores en Sway.",
-                             "En otros escritorios, como KDE Plasma o GNOME, usa sus propios ajustes de pantalla.")
+            self._show_empty("Aquí no se pueden cambiar los monitores.", hint)
 
     def _show_empty(self, title: str, detail: str) -> None:
         clear(self.list)
@@ -212,19 +222,43 @@ class ScreensPage(Gtk.ScrolledWindow):
         self.list.append(box)
 
     def update(self, force=False) -> None:
-        """Relee los monitores; solo redibuja si algo cambió, para no perder lo que se está eligiendo."""
+        """Relee los monitores aparte, porque algunos escritorios tardan en contestar."""
         now = time.monotonic()
         if self.backend is None or self._busy or self._undo or (now - self._last < 2 and not force):
             return
-        self._last = now
-        try:
-            screens = self.backend.screens()
-            context = self.backend.context()
-        except ScreenError as e:
-            if self._shown is not None or force:
-                self._shown = None
-                self._show_empty("No se pudieron leer los monitores.", str(e))
+        if self._reading:
+            self._again = self._again or force   # lo que se está leyendo puede ser de antes del cambio
             return
+        self._last, self._reading = now, True
+
+        def read():
+            try:
+                found = self.backend.screens(), self.backend.context()
+            except ScreenError as e:
+                found = e
+            except Exception as e:   # si no, no se volvería a leer nunca
+                found = ScreenError(f"{e.__class__.__name__}: {e}")
+            GLib.idle_add(self._read_done, found, force)
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _read_done(self, found, force: bool) -> bool:
+        self._reading = False
+        again, self._again = self._again, False
+        if again:
+            self.update(force=True)
+        elif not self._busy and not self._undo:
+            self._show(found, force)
+        return False
+
+    def _show(self, found, force: bool) -> None:
+        """Solo redibuja si algo cambió, para no perder lo que se está eligiendo."""
+        if isinstance(found, ScreenError):
+            if self._shown is not None or force or not self.list.get_first_child():
+                self._shown = None
+                self._show_empty("No se pudieron leer los monitores.", str(found))
+            return
+        screens, context = found
         unused = context.plugged - {s.name for s in screens}
         # al cambiar de modo un monitor se desconecta un instante: solo cuenta si falta dos veces seguidas
         gone, self._missing = unused & self._missing, unused
@@ -234,7 +268,8 @@ class ScreensPage(Gtk.ScrolledWindow):
         self._shown = state
         clear(self.list)
         for s in screens:
-            self.list.append(ScreenPanel(s, diagnose(s, context, screens), self._apply, self._help, self._opened))
+            self.list.append(ScreenPanel(s, diagnose(s, context, screens), self._apply, self._vrr, self._help,
+                                         self._opened))
         for name in sorted(gone):
             self.list.append(notice(missing(name, context, screens)))
         for problem in absent(screens, context):
@@ -242,6 +277,9 @@ class ScreensPage(Gtk.ScrolledWindow):
         self._update_note()
 
     def _update_note(self) -> None:
+        if not self.backend.has_file:
+            self.note.set_label(self.backend.note)
+            return
         saved = self.backend.saved()
         self.forget_btn.set_visible(saved)
         try:
@@ -294,21 +332,66 @@ class ScreensPage(Gtk.ScrolledWindow):
             self.win.toast("Ese monitor ya no está disponible")
             return
         after = rearrange(before, screen.name, mode)
-        self._undo = before
-        self.note.set_label(f"Cambiando {screen.title} a {mode}… Las pantallas pueden quedarse en negro unos segundos.")
+
+        def result() -> str:
+            got = next(s.mode for s in self._applied if s.name == screen.name)
+            return f"{screen.title}: {got}" + ("" if got == mode else f"\n\nNo aceptó {mode}, así que se "
+                                               "bajó la frecuencia. Puede ser el cable o el puerto.")
+
+        self._change(screen, before, lambda: apply_or_recover(self.backend, after, screen.name), str(mode), result,
+                     lambda: self._apply(screen, mode))
+
+    def _vrr(self, screen: Screen, on: bool) -> None:
+        if self._busy or self._undo:
+            return
+        try:
+            before = self.backend.screens()
+        except ScreenError as e:
+            self.win.toast(f"No se cambió: {e}")
+            return
+        after = [replace(s, vrr_on=on) if s.name == screen.name and s.active else s for s in before]
+        if after == before:
+            self.update(force=True)
+            return
+        power = self._power()
 
         def work():
-            self._applied = apply_or_recover(self.backend, after, screen.name)
+            self.backend.apply(after)
+            return after
+
+        def result() -> str:
+            now = self._power()
+            use = "" if None in (power, now) else (
+                f"\n\nConsumo de la tarjeta: {fmt(power, ' W')} antes, {fmt(now, ' W')} ahora. Con el VRR activo, "
+                "algunas tarjetas gastan mucho más en reposo.")
+            return f"{screen.title}: VRR {'activado' if on else 'desactivado'}{use}"
+
+        self._change(screen, before, work, "activar el VRR" if on else "desactivar el VRR", result,
+                     lambda: self._vrr(screen, on))
+
+    def _power(self) -> float | None:
+        sample = getattr(self.win, "last_sample", None)
+        return sample.power if sample else None
+
+    def _change(self, screen: Screen, before: list[Screen], work, goal: str, result, retry) -> None:
+        """Hace el cambio aparte y pide confirmarlo. `work` devuelve la disposición conseguida."""
+        self._undo = before
+        self.note.set_label(f"Cambiando {screen.title}: {goal}… Las pantallas pueden quedarse en negro unos segundos.")
+
+        def run():
+            self._applied = work()
 
         def done(error):
             if error:
-                self._revert(None, lambda: self._explain(screen, mode, error))
+                self._revert(None, lambda: self._explain(screen, goal, error, retry))
+            elif self._undo and self.backend.asks:
+                self._undo = None
+                self.update(force=True)
+                self.win.toast(f"Confírmalo en el aviso de {self.backend.label}")
             elif self._undo:
-                got = next(s.mode for s in self._applied if s.name == screen.name)
-                self._ask(f"{screen.title}: {got}" + ("" if got == mode else f"\n\nNo aceptó {mode}, así que se "
-                          "bajó la frecuencia. Puede ser el cable o el puerto."))
+                self._ask(result)
 
-        self._run(work, done)
+        self._run(run, done)
 
     @staticmethod
     def _steps_dialog(heading: str, body: str, steps, detail: str = "") -> Adw.AlertDialog:
@@ -329,19 +412,20 @@ class ScreensPage(Gtk.ScrolledWindow):
         dialog.add_response("close", "Cerrar")
         dialog.present(self.win)
 
-    def _explain(self, screen: Screen, mode, error: ScreenError) -> None:
+    def _explain(self, screen: Screen, goal: str, error: ScreenError, retry) -> None:
         screens, context, _gone = self._shown or ([], Context(), None)
         cause, steps = explain(error, port_steps(screen.name, context, screens))
-        dialog = self._steps_dialog(f"No se consiguió {mode}", f"{screen.title} ({screen.name}). {cause}", steps,
+        dialog = self._steps_dialog(f"No se consiguió {goal}", f"{screen.title} ({screen.name}). {cause}", steps,
                                     f"Detalle: {error}")
         dialog.add_response("close", "Cerrar")
         dialog.add_response("retry", "Volver a intentarlo")
         dialog.set_response_appearance("retry", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_close_response("close")
-        dialog.connect("response", lambda _d, response: response == "retry" and self._apply(screen, mode))
+        dialog.connect("response", lambda _d, response: response == "retry" and retry())
         dialog.present(self.win)
 
-    def _ask(self, what: str) -> None:
+    def _ask(self, what) -> None:
+        """`what()` se repite cada segundo: puede incluir medidas."""
         dialog = Adw.AlertDialog(heading="¿Se ve bien?")
         dialog.add_response("revert", "Volver a como estaba")
         dialog.add_response("keep", "Conservar")
@@ -351,7 +435,7 @@ class ScreensPage(Gtk.ScrolledWindow):
         left = CONFIRM_SECONDS
 
         def show():
-            dialog.set_body(f"{what}\n\nSi no respondes, se deshace en {left} s.")
+            dialog.set_body(f"{what()}\n\nSi no respondes, se deshace en {left}\u00a0s.")
 
         def tick():
             nonlocal left
@@ -405,16 +489,19 @@ class ScreensPage(Gtk.ScrolledWindow):
     def _keep(self) -> None:
         if not self._undo:
             return
-        self._undo = None
+        before, self._undo = self._undo, None
         try:
-            self.backend.save(self._applied)
+            self.backend.save(self._applied, frozenset(
+                c.name for c in changes(before, self._applied) if c.vrr is not None))
             included = self.backend.is_included()
         except (OSError, ScreenError) as e:
             self.win.toast(f"Cambiado, pero no se pudo guardar: {e}")
             self.update(force=True)
             return
         self.update(force=True)
-        if included:
+        if not self.backend.has_file:
+            self.win.toast("Cambiado")
+        elif included:
             self.win.toast("Cambiado y guardado")
         else:
             self._offer_include()

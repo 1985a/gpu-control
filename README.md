@@ -22,10 +22,11 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
 - **Control y OC**: límite de potencia, offset de núcleo y memoria, ventilador automático, fijo
   o con curva editable (arrastrar puntos, doble clic agrega, clic derecho quita) con histéresis.
   Perfiles guardables y opción de aplicarlos al iniciar el sistema.
-- **Monitores** (en Sway): resolución y frecuencia de cada monitor, solo con los modos que admite.
+- **Monitores**: resolución, frecuencia y VRR de cada monitor, solo con lo que admite. En Sway, KDE Plasma, GNOME y los
+  escritorios compatibles con `wlr-randr` (Hyprland, labwc, Wayfire…).
   Si no confirmas en 15 segundos, vuelve al modo anterior. También muestra lo que aguanta cada uno:
   resolución nativa, todas sus frecuencias, HDR, sincronización adaptativa, color y tamaño.
-  Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles (solo los lee).
+  Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles. El HDR solo se lee.
 - **Procesos**: qué programas usan la GPU y cuánta VRAM.
 
 ## Cómo funciona
@@ -42,8 +43,23 @@ como estén hasta **Restablecer de fábrica** o reiniciar el equipo.
 
 ### Monitores
 
-La página «Monitores» habla con sway por su socket y no necesita contraseña. Al cambiar un monitor corre los que
-tiene a la derecha o debajo, para que no se solapen ni quede un hueco. Lo que confirmas se guarda en
+La página «Monitores» no necesita contraseña. Usa lo que ofrece cada escritorio:
+
+| Escritorio | Cómo | ¿Se recuerda? | VRR |
+|---|---|---|---|
+| Sway | su socket | Sí, en un archivo de GPU Control | encendido o apagado |
+| KDE Plasma | `kscreen-doctor` (paquete `libkscreen`) | Sí, lo hace Plasma | automático (a pantalla completa) o apagado |
+| GNOME | D-Bus de Mutter | Sí, al conservarlo en el aviso de GNOME | si GNOME lo ofrece para ese monitor |
+| Hyprland, labwc, Wayfire… | `wlr-randr` | No, dura la sesión | encendido o apagado |
+
+Con el VRR activo, algunas tarjetas NVIDIA dejan la memoria a la máxima velocidad y gastan mucho más en reposo. Por eso,
+al activarlo, la confirmación muestra el consumo de antes y el de ahora.
+
+En Sway, al cambiar el VRR se guarda junto con el modo y se enciende unos segundos después de entrar. Si tu configuración
+ya cambia `adaptive_sync` por su cuenta, quita esas líneas para que no se contradigan.
+
+Al cambiar la resolución de un monitor corre los que tiene a la derecha o debajo, para que no se solapen ni quede un
+hueco. En Sway, lo que confirmas se guarda en
 `~/.config/gpu-control/monitores.conf`, por marca, modelo y serie: da igual en qué conector esté cada
 uno. Para que se aplique al iniciar sesión, la primera vez ofrece añadir esta línea al final de tu
 configuración de sway:
@@ -61,8 +77,6 @@ A veces un puerto falla con un monitor y sirve con otro. Los avisos de conexión
 están sin monitor o con cuál intercambiar el cable. El programa no puede saber si el panel muestra imagen: si está en
 negro o se ve raro, **¿No se ve bien?** da los pasos sin cambiar nada. También avisa cuando un monitor guardado
 no aparece en ningún puerto.
-
-En KDE Plasma, GNOME y otros escritorios usa sus propios ajustes de pantalla.
 
 ## Instalar (Arch)
 

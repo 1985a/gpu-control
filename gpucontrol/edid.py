@@ -19,6 +19,7 @@ class Edid:
     year: int | None = None
     modes: tuple[tuple[int, int, int], ...] = ()   # los que detalla: ancho, alto y milihercios
     hdr: bool = False   # declara HDR10 (PQ)
+    name: str = ""
 
 
 def _timing(clock: int, width: int, h_blank: int, height: int, v_blank: int) -> tuple[int, int, int] | None:
@@ -90,6 +91,7 @@ def parse_edid(data: bytes) -> Edid | None:
     if len(base) < 128 or not base.startswith(HEADER) or sum(base) % 256:
         return None
     native = hz_min = hz_max = None
+    name = ""
     width_mm, height_mm = base[21] * 10, base[22] * 10
     for i in range(54, 126, 18):   # cuatro descriptores: el primero es el modo preferido
         d = base[i:i + 18]
@@ -99,13 +101,16 @@ def parse_edid(data: bytes) -> Edid | None:
                 exact = d[12] | (d[14] & 0xF0) << 4, d[13] | (d[14] & 0x0F) << 8
                 if all(exact):
                     width_mm, height_mm = exact
+        elif d[3] == 0xFC:
+            text = d[5:18].split(b"\n")[0].decode("ascii", "replace")
+            name = "".join(c for c in text if c.isprintable()).strip()
         elif d[3] == 0xFD:
             offset = d[4] & 3   # por encima de 255 Hz el valor va con 255 de menos
             hz_min, hz_max = d[5] + (255 if offset == 3 else 0), d[6] + (255 if offset >= 2 else 0)
     inches = round((width_mm ** 2 + height_mm ** 2) ** 0.5 / 25.4, 1) if width_mm and height_mm else None
     return Edid(native if native and all(native) else None, hz_min, hz_max, inches,
                 DEPTHS.get(base[20] >> 4 & 7) if base[20] & 0x80 else None,
-                1990 + base[17] if base[17] else None, _modes(data), any(map(_has_hdr, _extensions(data))))
+                1990 + base[17] if base[17] else None, _modes(data), any(map(_has_hdr, _extensions(data))), name)
 
 
 def read_edid(connector: str, root: str = "/sys/class/drm") -> Edid | None:

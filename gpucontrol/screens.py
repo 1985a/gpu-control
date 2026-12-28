@@ -1,6 +1,8 @@
 """Monitores: leer sus modos, cambiarlos y guardarlos para el próximo arranque.
 
-Habla con sway por su socket (sway-ipc(7)); no necesita root. Lo guardado va en un archivo propio que la
+Aquí está lo común a todos los escritorios y sway; los demás, en `desktops.py`.
+
+Con sway habla por su socket (sway-ipc(7)); no necesita root. Lo guardado va en un archivo propio que la
 configuración de sway incluye, con cada monitor identificado por marca, modelo y serie: así da
 igual en qué conector esté.
 """
@@ -29,6 +31,9 @@ SETTLE = 10.0   # s que se espera al modo pedido: al cambiarlo, el monitor puede
 # Lo que dice el monitor de sí mismo acaba en la configuración de sway: solo caracteres inofensivos
 SAFE_ID = re.compile(r"[\w .()/+&:-]+")
 SAVED_LINE = re.compile(r'output "([^"]+)" mode (\d+)x(\d+)@(\d+)\.(\d{3})Hz pos -?\d+ -?\d+')
+SAVED_VRR = re.compile(r'''^(?:output "([^"]+)" adaptive_sync off|exec_always sh -c 'sleep \d+; swaymsg -q '''
+                       r'''"output \\"([^"\\]+)\\" adaptive_sync on"')$''', re.MULTILINE)
+VRR_DELAY = 15   # s desde que empieza la sesión
 # output <nombre> … mode|res|resolution [--custom] <ancho>x<alto>[@<Hz>]
 CONFIG_MODE = re.compile(r'^\s*output\s+("[^"]+"|\S+)\s[^#\n]*?\b(?:mode|resolution|res)\s+(?:--custom\s+)?'
                          r"(\d+)x(\d+)(?:@([\d.]+)(?:hz)?)?", re.IGNORECASE | re.MULTILINE)
@@ -87,6 +92,7 @@ class Screen:
     vrr: bool | None = None
     hdr_on: bool | None = None   # si está activo ahora
     vrr_on: bool | None = None
+    vrr_auto: bool = False       # activo solo a pantalla completa (KDE)
 
     def sizes(self) -> list[tuple[int, int]]:
         return sorted({m.size for m in self.modes}, key=lambda s: (s[0] * s[1], s), reverse=True)
@@ -152,6 +158,10 @@ def parse_outputs(raw: list[dict]) -> list[Screen]:
             hdr=features.get("hdr"), vrr=features.get("adaptive_sync"),
             hdr_on=o.get("hdr") if active else None,
             vrr_on=o["adaptive_sync_status"] == "enabled" if active and o.get("adaptive_sync_status") else None))
+    return by_place(screens)
+
+
+def by_place(screens: list[Screen]) -> list[Screen]:
     return sorted(screens, key=lambda s: (not s.active, s.x, s.y, s.name))
 
 
@@ -175,32 +185,71 @@ def rearrange(screens: list[Screen], name: str, mode: Mode) -> list[Screen]:
     return result
 
 
-def layout_commands(before: list[Screen], after: list[Screen]) -> str:
-    """Órdenes de sway para pasar de una disposición a la otra, en una sola tanda."""
+@dataclass(frozen=True)
+class Change:
+    """Lo que hay que cambiar en un monitor; None = se queda igual."""
+    name: str
+    x: int
+    y: int
+    mode: Mode | None = None
+    moved: bool = False
+    vrr: bool | None = None
+
+
+def changes(before: list[Screen], after: list[Screen]) -> list[Change]:
     old = {s.name: s for s in before}
-    commands = []
+    found = []
     for s in after:
-        prev = old.get(s.name)
         if not s.active or s.mode is None:
             continue
-        what = f" mode {s.mode.command}" if prev is None or prev.mode != s.mode else ""
-        if what or (prev.x, prev.y) != (s.x, s.y):
-            commands.append(f"output {s.name}{what} pos {s.x} {s.y}")
+        prev = old.get(s.name)
+        mode = s.mode if prev is None or prev.mode != s.mode else None
+        moved = prev is None or (prev.x, prev.y) != (s.x, s.y)
+        vrr = s.vrr_on if prev is None or prev.vrr_on != s.vrr_on else None
+        if mode or moved or vrr is not None:
+            found.append(Change(s.name, s.x, s.y, mode, moved, vrr))
+    return found
+
+
+def layout_commands(before: list[Screen], after: list[Screen]) -> str:
+    """Órdenes de sway para pasar de una disposición a la otra, en una sola tanda."""
+    commands = []
+    for c in changes(before, after):
+        what = f" mode {c.mode.command}" if c.mode else ""
+        if c.mode or c.moved:
+            what += f" pos {c.x} {c.y}"
+        if c.vrr is not None:
+            what += f" adaptive_sync {'on' if c.vrr else 'off'}"
+        commands.append(f"output {c.name}{what}")
     return "; ".join(commands)
 
 
-def config_text(screens: list[Screen], previous: str = "") -> str:
-    """Contenido del archivo guardado. Conserva los monitores que ahora no están conectados."""
+def vrr_line(target: str, on: bool) -> str:
+    """Se enciende con la sesión ya iniciada: puesto desde el arranque, hay tarjetas que se quedan al máximo
+    consumo. Apagarlo no espera, para no llegar a encenderlo."""
+    if not on:
+        return f'output "{target}" adaptive_sync off'
+    return f"exec_always sh -c 'sleep {VRR_DELAY}; swaymsg -q \"output \\\"{target}\\\" adaptive_sync on\"'"
+
+
+def config_text(screens: list[Screen], previous: str = "", vrr: frozenset[str] = frozenset()) -> str:
+    """Contenido del archivo guardado. Conserva los monitores que ahora no están conectados. El VRR solo se
+    escribe en los de `vrr` (conectores): en los demás manda la configuración de sway."""
     repeated = Counter(s.ident for s in screens)
     lines = {m[1]: m[0] for m in SAVED_LINE.finditer(previous)}
+    vrr_lines = {m[1] or m[2]: m[0] for m in SAVED_VRR.finditer(previous)}
     for s in screens:
         # sin una identidad única y segura solo queda el conector
         target = s.ident if repeated[s.ident] == 1 and SAFE_ID.fullmatch(s.ident) else s.name
         for stale in (s.ident, s.name):
             lines.pop(stale, None)
+            if s.name in vrr:
+                vrr_lines.pop(stale, None)
         if s.active and s.mode:
             lines[target] = f'output "{target}" mode {s.mode.command} pos {s.x} {s.y}'
-    return HEADER + "".join(f"{line}\n" for line in lines.values())
+            if s.name in vrr and s.vrr_on is not None:
+                vrr_lines[target] = vrr_line(target, s.vrr_on)
+    return HEADER + "".join(f"{line}\n" for line in (*lines.values(), *vrr_lines.values()))
 
 
 def include_line() -> str:
@@ -236,8 +285,65 @@ def free_ports(root: str = "/sys/class/drm") -> dict[str, tuple[str, ...]]:
             for card, name, _status, m in found if m and repeated[name] == 1}
 
 
-class SwayScreens:
+class Desktop:
+    """Lo que la página necesita de un escritorio."""
+    label = ""
+    note = ""             # qué pasa con lo cambiado en la próxima sesión
     mock = False
+    has_file = False      # lo guarda este programa en un archivo, y no el escritorio
+    asks = False          # el propio escritorio pregunta si se ve bien y deshace el cambio
+
+    def screens(self) -> list[Screen]:
+        raise NotImplementedError
+
+    def context(self) -> Context:
+        raise NotImplementedError
+
+    def _change(self, before: list[Screen], after: list[Screen]) -> None:
+        raise NotImplementedError
+
+    def apply(self, after: list[Screen]) -> None:
+        """Aplica la disposición y comprueba que cada monitor adoptó su modo y su VRR."""
+        before = self.screens()
+        pending = changes(before, after)
+        if not pending:
+            return
+        self._change(before, after)
+        modes = {s.name: s.mode for s in after if s.active and s.mode}
+        vrr = {c.name: c.vrr for c in pending if c.vrr is not None}
+        deadline = time.monotonic() + SETTLE
+        while True:   # el escritorio puede responder antes de terminar el cambio
+            now = {s.name: s for s in self.screens()}
+            wrong = [name for name, mode in modes.items() if name not in now or now[name].mode != mode]
+            stuck = [name for name, on in vrr.items() if name in now and now[name].vrr_on != on]
+            if not wrong and not stuck:
+                return
+            if time.monotonic() > deadline:
+                if not wrong:
+                    raise ScreenError(f"{', '.join(stuck)} no aceptó el cambio de VRR", "vrr")
+                kind = "ignored" if all(name in now for name in wrong) else "gone"
+                raise ScreenError(f"{', '.join(wrong)} no adoptó el modo pedido", kind)
+            time.sleep(0.1)
+
+    def power_cycle(self, name: str, pause: float) -> None:
+        raise ScreenError(f"no se puede cortar la señal de {name} en {self.label}")
+
+    def saved(self) -> bool:
+        return False
+
+    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset()) -> None:
+        """`vrr`: conectores en los que se cambió el VRR."""
+
+    def forget(self) -> None:
+        pass
+
+    def is_included(self) -> bool:
+        return True
+
+
+class SwayScreens(Desktop):
+    label = "Sway"
+    has_file = True
 
     @staticmethod
     def _request(kind: int, payload: str = "", timeout: float = 3):
@@ -279,23 +385,8 @@ class SwayScreens:
         except (KeyError, TypeError, AttributeError) as e:
             raise ScreenError("respuesta de sway ilegible") from e
 
-    def apply(self, after: list[Screen]) -> None:
-        """Aplica la disposición y comprueba que cada monitor adoptó su modo."""
-        commands = layout_commands(self.screens(), after)
-        if not commands:
-            return
-        self._command(commands)
-        wanted = {s.name: s.mode for s in after if s.active and s.mode}
-        deadline = time.monotonic() + SETTLE
-        while True:   # sway puede responder antes de terminar el cambio
-            now = {s.name: s.mode for s in self.screens()}
-            wrong = [name for name, mode in wanted.items() if now.get(name) != mode]
-            if not wrong:
-                return
-            if time.monotonic() > deadline:
-                kind = "ignored" if all(name in now for name in wrong) else "gone"
-                raise ScreenError(f"{', '.join(wrong)} no adoptó el modo pedido", kind)
-            time.sleep(0.1)
+    def _change(self, before: list[Screen], after: list[Screen]) -> None:
+        self._command(layout_commands(before, after))
 
     def power_cycle(self, name: str, pause: float) -> None:
         """Corta la señal del monitor un momento: al volver, negocia la conexión desde cero."""
@@ -335,8 +426,8 @@ class SwayScreens:
             f.write(text)
         os.replace(tmp, SAVED_FILE)
 
-    def save(self, screens: list[Screen]) -> None:
-        self._write(config_text(screens, self._read_saved()))
+    def save(self, screens: list[Screen], vrr: frozenset[str] = frozenset()) -> None:
+        self._write(config_text(screens, self._read_saved(), vrr))
 
     def forget(self) -> None:
         self._write(HEADER)   # vacío y no borrado: la línea include sigue siendo válida
@@ -371,9 +462,11 @@ class SwayScreens:
         return path
 
 
-class MockScreens:
+class MockScreens(Desktop):
     """Dos monitores simulados (GPU_CONTROL_MOCK=1): no toca los de verdad ni guarda nada."""
+    label = "simulado"
     mock = True
+    has_file = True
 
     def __init__(self):
         def modes(*items):
@@ -408,18 +501,8 @@ class MockScreens:
     def saved(self) -> bool:
         return bool(self._saved)
 
-    def save(self, screens) -> None:
+    def save(self, screens, vrr=frozenset()) -> None:
         self._saved = {s.ident: s.mode for s in screens}
 
     def forget(self) -> None:
         self._saved = {}
-
-    def is_included(self) -> bool:
-        return True
-
-
-def open_screens(mock: bool) -> SwayScreens | MockScreens | None:
-    """None si el escritorio no es sway: los demás ya traen sus propios ajustes de pantalla."""
-    if mock:
-        return MockScreens()
-    return SwayScreens() if os.environ.get("SWAYSOCK") else None

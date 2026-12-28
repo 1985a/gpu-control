@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 
-from gpucontrol import screens
+from gpucontrol import desktops, screens
 from gpucontrol.edid import Edid, parse_edid, read_edid
 from gpucontrol.screen_help import (absent, apply_or_recover, diagnose, explain, missing, no_image, port_steps,
                                     signal_status)
@@ -188,7 +188,11 @@ class ApplyTest(unittest.TestCase):
             SwayScreens().screens()
         with mock.patch.dict(os.environ):
             os.environ.pop("SWAYSOCK", None)
-            self.assertIsNone(screens.open_screens(False))
+            os.environ["XDG_CURRENT_DESKTOP"] = "Otro"
+            with mock.patch("shutil.which", return_value=None):
+                backend, hint = desktops.open_screens(False)
+            self.assertIsNone(backend)
+            self.assertIn("wlr-randr", hint)
 
 
 class FakeBackend:
@@ -340,6 +344,47 @@ def block(text):
     return data + bytes([-sum(data) % 256])
 
 
+class VrrTest(unittest.TestCase):
+    """Cambiar el VRR en sway y guardarlo."""
+
+    def screens(self, on):
+        return screens.parse_outputs([output("DP-3", 0, features={"adaptive_sync": True},
+                                             adaptive_sync_status="enabled" if on else "disabled"),
+                                      output("DP-2", 1920, "2")])
+
+    def test_command_only_touches_vrr(self):
+        self.assertEqual(layout_commands(self.screens(False), self.screens(True)), "output DP-3 adaptive_sync on")
+        self.assertEqual(layout_commands(self.screens(True), self.screens(False)), "output DP-3 adaptive_sync off")
+        self.assertEqual(layout_commands(self.screens(True), self.screens(True)), "")
+
+    def test_says_when_the_monitor_does_not_take_it(self):
+        sway = SwayScreens()
+        with (mock.patch.object(screens, "SETTLE", 0.2), mock.patch.object(sway, "_command"),
+              mock.patch.object(sway, "screens", return_value=self.screens(False)),
+              self.assertRaises(ScreenError) as e):
+            sway.apply(self.screens(True))
+        self.assertEqual(e.exception.kind, "vrr")
+        self.assertIn("VRR", explain(e.exception)[0])
+
+    def test_saved_only_where_it_was_changed(self):
+        self.assertNotIn("adaptive_sync", config_text(self.screens(True)))   # manda la configuración de sway
+        on = config_text(self.screens(True), vrr=frozenset({"DP-3"}))
+        self.assertEqual(on.count("adaptive_sync on"), 1)
+        self.assertIn("exec_always sh -c 'sleep ", on)
+        kept = config_text(self.screens(True), on)   # un cambio de modo posterior no lo olvida
+        self.assertEqual(kept, on)
+        off = config_text(self.screens(False), on, frozenset({"DP-3"}))
+        self.assertIn('output "Marca M1 1" adaptive_sync off\n', off)
+        self.assertNotIn("exec", off)
+
+    def test_hostile_identity_never_reaches_the_shell(self):
+        for bad in ("x' ; malo '", '"; malo', "$(malo)", "`malo`", "x\nexec malo", "a\\"):
+            raw = output("DP-1", 0, bad, features={"adaptive_sync": True}, adaptive_sync_status="enabled")
+            text = config_text(screens.parse_outputs([raw]), vrr=frozenset({"DP-1"}))
+            self.assertNotIn("malo", text)
+            self.assertIn('\\"DP-1\\" adaptive_sync on', text)
+
+
 class SignalTest(unittest.TestCase):
     """Si el VRR y el HDR están activos, no solo si el monitor los admite."""
 
@@ -385,8 +430,9 @@ class EdidTest(unittest.TestCase):
 
     def test_real_monitors(self):
         self.assertEqual(parse_edid(bytes.fromhex(VX2757)), Edid((1920, 1080), 48, 76, 27.0, 8, 2017,
-                                                               ((1920, 1080, 60000), (1920, 1080, 74924))))
-        self.assertEqual(parse_edid(block(G5)), Edid((2560, 1440), 48, 180, 31.6, 10, 2025, ((2560, 1440, 164983),)))
+                                                               ((1920, 1080, 60000), (1920, 1080, 74924)), name="VX2757"))
+        self.assertEqual(parse_edid(block(G5)), Edid((2560, 1440), 48, 180, 31.6, 10, 2025, ((2560, 1440, 164983),),
+                                                       name="Odyssey G5"))
 
     def test_modes_in_extensions(self):
         extension = bytes.fromhex(G5_DISPLAYID + "0").ljust(127, b"\0")
