@@ -7,6 +7,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from .i18n import tk, tr
+
 
 def fmt(v, suffix="", none="—", digits=0):
     if v is None:
@@ -17,26 +19,27 @@ def fmt(v, suffix="", none="—", digits=0):
     return f"{s}{suffix}"
 
 
-FAN_CHANNELS_HELP = ("Canales de control que declara la tarjeta. Un canal puede mover varios ventiladores: "
-                     "si ves más ventiladores que canales, algunos comparten canal.")
+FAN_CHANNELS_HELP = (tk("Canales de control que declara la tarjeta. Un canal puede mover varios ventiladores: "
+                        "si ves más ventiladores que canales, algunos comparten canal."))
 
 
 def fan_count_text(n: int) -> str:
     if not n:
-        return "Sin control"
-    return "1 canal" if n == 1 else f"{n} canales"
+        return tr("Sin control")
+    return tr("1 canal") if n == 1 else tr("{n} canales", n=n)
 
 
 def fan_lines(channels: list[tuple[int | None, int | None]]) -> list[str]:
     """Una línea por canal; las rpm solo salen si el driver las da."""
     if not channels:
-        return ["La tarjeta no declara ventiladores controlables"]
-    return [f"Canal {i}: {fmt(percent, ' %')}" + (f" · {fmt(rpm, ' rpm')}" if rpm is not None else "")
+        return [tr("La tarjeta no declara ventiladores controlables")]
+    return [tr("Canal {n}: {value}",
+               n=i, value=fmt(percent, " %")) + (f" · {fmt(rpm, ' rpm')}" if rpm is not None else "")
             for i, (percent, rpm) in enumerate(channels, 1)]
 
 
 def fan_tooltip(channels: list[tuple[int | None, int | None]]) -> str:
-    return "\n".join(fan_lines(channels) + ([FAN_CHANNELS_HELP] if channels else []))
+    return "\n".join(fan_lines(channels) + ([tr(FAN_CHANNELS_HELP)] if channels else []))
 
 
 def label(text="", css=(), xalign=0.0, **kw) -> Gtk.Label:

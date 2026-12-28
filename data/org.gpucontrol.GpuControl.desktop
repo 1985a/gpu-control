@@ -1,11 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=GPU Control
-GenericName=Monitor de GPU NVIDIA
-Comment=Información, sensores, overclock y ventiladores de tu GPU NVIDIA
+GenericName=NVIDIA GPU monitor
+GenericName[es]=Monitor de GPU NVIDIA
+Comment=Information, sensors, overclocking and fans of your NVIDIA GPU
+Comment[es]=Información, sensores, overclock y ventiladores de tu GPU NVIDIA
 Exec=gpu-control
 Icon=org.gpucontrol.GpuControl
 Terminal=false
 Categories=System;Monitor;Settings;GTK;
-Keywords=nvidia;gpu;gpuz;overclock;fan;ventilador;temperatura;
+Keywords=nvidia;gpu;gpuz;overclock;fan;temperature;ventilador;temperatura;
 StartupNotify=true

@@ -13,6 +13,7 @@ from gi.repository import Adw, Gtk, Pango
 
 from .backend import Sample
 from .common import badge, fmt, label, page_box, page_header
+from .i18n import tr
 from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, LineChart
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ class SensorsPage(Gtk.ScrolledWindow):
 
     def _build_toolbar(self) -> Gtk.Box:
         bar = Gtk.Box(spacing=10)
-        bar.append(page_header("Sensores", "Historial en vivo de la tarjeta", "gpuc-sensors-symbolic"))
+        bar.append(page_header(tr("Sensores"), tr("Historial en vivo de la tarjeta"), "gpuc-sensors-symbolic"))
         seg = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         first = None
         for text, secs in self.WINDOWS:
@@ -67,7 +68,7 @@ class SensorsPage(Gtk.ScrolledWindow):
             seg.append(b)
         bar.append(seg)
         self.rec = Gtk.ToggleButton(valign=Gtk.Align.CENTER)
-        self.rec.set_child(Adw.ButtonContent(icon_name="gpuc-record-symbolic", label="Grabar CSV"))
+        self.rec.set_child(Adw.ButtonContent(icon_name="gpuc-record-symbolic", label=tr("Grabar CSV")))
         self.rec.connect("toggled", lambda b: self.win.toggle_csv(b.get_active()))
         bar.append(self.rec)
         return bar
@@ -76,12 +77,12 @@ class SensorsPage(Gtk.ScrolledWindow):
         grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
         self.charts = {}
         specs = [
-            ("temp", "Temperatura", ORANGE, "°C", 100, "gpuc-temp-symbolic", "orange"),
-            ("clock", "Reloj del núcleo", ACCENT, "MHz", None, "gpuc-clock-symbolic", "accent"),
-            ("power", "Consumo", PINK, "W", None, "gpuc-power-symbolic", "pink"),
-            ("fan", "Ventilador", VIOLET, "%", 100, "gpuc-fan-symbolic", "violet"),
-            ("util", "Uso de GPU", ACCENT, "%", 100, "gpuc-util-symbolic", "accent"),
-            ("vram", "VRAM usada", BLUE, "MB", None, "gpuc-vram-symbolic", "blue"),
+            ("temp", tr("Temperatura"), ORANGE, "°C", 100, "gpuc-temp-symbolic", "orange"),
+            ("clock", tr("Reloj del núcleo"), ACCENT, "MHz", None, "gpuc-clock-symbolic", "accent"),
+            ("power", tr("Consumo"), PINK, "W", None, "gpuc-power-symbolic", "pink"),
+            ("fan", tr("Ventilador"), VIOLET, "%", 100, "gpuc-fan-symbolic", "violet"),
+            ("util", tr("Uso de GPU"), ACCENT, "%", 100, "gpuc-util-symbolic", "accent"),
+            ("vram", tr("VRAM usada"), BLUE, "MB", None, "gpuc-vram-symbolic", "blue"),
         ]
         for i, (key, title, color, unit, fixed, icon_name, kind) in enumerate(specs):
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["panel"])
@@ -103,12 +104,12 @@ class SensorsPage(Gtk.ScrolledWindow):
                             column_spacing=10, row_spacing=10)
         self.tiles = {}
         for key, title, icon_name, kind in (
-                ("memctl", "Controlador de memoria", "gpuc-vram-symbolic", "blue"),
+                ("memctl", tr("Controlador de memoria"), "gpuc-vram-symbolic", "blue"),
                 ("pstate", "P-State", "gpuc-pstate-symbolic", "accent"),
-                ("link", "Enlace PCIe", "gpuc-link-symbolic", "violet"),
+                ("link", tr("Enlace PCIe"), "gpuc-link-symbolic", "violet"),
                 ("rx", "PCIe RX", "gpuc-rx-symbolic", "blue"),
                 ("tx", "PCIe TX", "gpuc-tx-symbolic", "pink"),
-                ("codec", "Codificador / Decodificador", "gpuc-codec-symbolic", "orange")):
+                ("codec", tr("Codificador / Decodificador"), "gpuc-codec-symbolic", "orange")):
             t = Gtk.Box(spacing=10, css_classes=["tile"])
             t.append(badge(icon_name, kind, 14, ["small-badge"]))
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
@@ -130,9 +131,9 @@ class SensorsPage(Gtk.ScrolledWindow):
         last = self.win.last_sample
         lim = last.power_limit if last else None
         data = {
-            "temp": (h.get("temp"), s.temp_slowdown, "reducción"),
+            "temp": (h.get("temp"), s.temp_slowdown, tr("reducción")),
             "clock": (h.get("clock"), None, ""),
-            "power": (h.get("power"), lim, "límite"),
+            "power": (h.get("power"), lim, tr("límite")),
             "fan": (h.get("fan"), None, ""),
             "util": (h.get("util"), None, ""),
             "vram": (h.get("vram"), s.mem_total_mb, "total"),

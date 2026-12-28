@@ -6,6 +6,7 @@ LIBDIR  := $(DESTDIR)$(PREFIX)/lib/gpu-control
 
 install:
 	install -Dm644 -t $(LIBDIR)/gpucontrol gpucontrol/*.py
+	install -Dm644 -t $(LIBDIR)/gpucontrol/i18n gpucontrol/i18n/*.json
 	install -Dm644 -t $(LIBDIR)/data/icons data/icons/*.svg
 	install -Dm755 bin/gpu-control-helper $(LIBDIR)/gpu-control-helper
 	install -Dm755 bin/gpu-control-daemon $(LIBDIR)/gpu-control-daemon

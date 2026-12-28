@@ -1,5 +1,7 @@
 # GPU Control
 
+[English](README.en.md)
+
 Monitor y control de GPUs NVIDIA para Linux, al estilo de GPU-Z, con interfaz moderna.
 Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings`.
 
@@ -30,6 +32,12 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
   resolución nativa, todas sus frecuencias, HDR, sincronización adaptativa, color y tamaño.
   Dice si el VRR y el HDR de cada uno están activos, apagados o no son compatibles. El HDR solo se lee.
 - **Procesos**: qué programas usan la GPU y cuánta VRAM.
+
+## Idioma
+
+La interfaz está en español e inglés. De fábrica sigue el idioma del sistema (inglés si no es español) y se cambia con
+el botón **ES** de la barra de título; la elección se guarda en `~/.config/gpu-control/config.json`.
+`GPU_CONTROL_LANG=es` fuerza un idioma para una sola ejecución. El registro del servicio está siempre en español.
 
 ## Cómo funciona
 
@@ -122,6 +130,9 @@ make icons   # regenera los iconos simbólicos de data/icons con tools/make-icon
 
 La ventana (`app.py`) tiene un módulo por página (`page_*.py`), las piezas comunes en `common.py`
 y los estilos en `style.py`. Se adapta desde 880 px de ancho.
+
+Los textos visibles van dentro de `tr("…")` y su traducción en `gpucontrol/i18n/en.json`; una prueba falla si falta alguna.
+Los avisos del helper y del servicio salen en español y la interfaz los traduce al recibirlos.
 
 Los iconos de la interfaz (`gpuc-*-symbolic`) son SVG hechos solo con rellenos: GTK los
 recolorea según el estado (verde, ámbar, rojo) igual que los de Adwaita.

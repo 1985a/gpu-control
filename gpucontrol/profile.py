@@ -8,12 +8,15 @@ import shutil
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 
+from .i18n import LANGUAGES, tk, tr
+
 SYSTEM_DIR = "/etc/gpu-control"
 ACTIVE_FILE = f"{SYSTEM_DIR}/active.json"
 STATUS_DIR = "/run/gpu-control"
 STATUS_FILE = f"{STATUS_DIR}/status.json"
 USER_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "gpu-control")
 USER_PROFILES = os.path.join(USER_DIR, "profiles.json")
+USER_CONFIG = os.path.join(USER_DIR, "config.json")
 
 FAN_MODES = ("auto", "curve", "fixed")
 INT_FIELDS = ("core_offset", "mem_offset", "fan_fixed", "hysteresis")
@@ -24,7 +27,7 @@ DEFAULT_CURVE = [(30, 30), (50, 40), (65, 55), (75, 75), (83, 100)]
 
 @dataclass
 class Profile:
-    name: str = "Predeterminado"
+    name: str = tk("Predeterminado")
     power_limit: float | None = None        # W; None = no tocar / predeterminado
     core_offset: int = 0                    # MHz
     mem_offset: int = 0                     # MHz (unidades NVML)
@@ -68,38 +71,41 @@ class ValidationError(ValueError):
 def validate(p: Profile, power_range=None, core_range=None, mem_range=None) -> Profile:
     """Revisa tipos y rangos. Los rangos (min, max) vienen de NVML cuando se conocen."""
     if not isinstance(p.name, str) or not (1 <= len(p.name) <= 40) or not p.name.isprintable():
-        raise ValidationError("Nombre de perfil inválido")
+        raise ValidationError(tr("Nombre de perfil inválido"))
     if p.power_limit is not None:
         # bool es subclase de int; NaN e infinito no cumplen la comparación
         if (not isinstance(p.power_limit, (int, float)) or isinstance(p.power_limit, bool)
                 or not (0 < p.power_limit <= MAX_POWER)):
-            raise ValidationError("Límite de potencia inválido")
+            raise ValidationError(tr("Límite de potencia inválido"))
         if power_range and not (power_range[0] - 0.5 <= p.power_limit <= power_range[1] + 0.5):
-            raise ValidationError(f"Potencia fuera de rango ({power_range[0]:.0f}–{power_range[1]:.0f} W)")
-    for label, val, rng in (("núcleo", p.core_offset, core_range), ("memoria", p.mem_offset, mem_range)):
+            raise ValidationError(tr("Potencia fuera de rango ({low}–{high} W)",
+                                     low=f"{power_range[0]:.0f}", high=f"{power_range[1]:.0f}"))
+    for label, val, rng in ((tk("núcleo"), p.core_offset, core_range), (tk("memoria"), p.mem_offset, mem_range)):
+        name = tr(label)
         if not isinstance(val, int) or isinstance(val, bool):
-            raise ValidationError(f"Offset de {label} inválido")
+            raise ValidationError(tr("Offset de {label} inválido", label=name))
         if rng and not (rng[0] <= val <= rng[1]):
-            raise ValidationError(f"Offset de {label} fuera de rango ({rng[0]} a {rng[1]} MHz)")
+            raise ValidationError(tr("Offset de {label} fuera de rango ({low} a {high} MHz)",
+                                     label=name, low=rng[0], high=rng[1]))
         if not rng and abs(val) > 3000:
-            raise ValidationError(f"Offset de {label} demasiado grande")
+            raise ValidationError(tr("Offset de {label} demasiado grande", label=name))
     if p.fan_mode not in FAN_MODES:
-        raise ValidationError("Modo de ventilador inválido")
+        raise ValidationError(tr("Modo de ventilador inválido"))
     if not isinstance(p.fan_fixed, int) or isinstance(p.fan_fixed, bool) or not (0 <= p.fan_fixed <= 100):
-        raise ValidationError("Velocidad fija inválida")
+        raise ValidationError(tr("Velocidad fija inválida"))
     if not isinstance(p.hysteresis, int) or isinstance(p.hysteresis, bool) or not (0 <= p.hysteresis <= 15):
-        raise ValidationError("Histéresis inválida (0–15 °C)")
+        raise ValidationError(tr("Histéresis inválida (0–15 °C)"))
     if not (2 <= len(p.fan_curve) <= 12):
-        raise ValidationError("La curva necesita entre 2 y 12 puntos")
+        raise ValidationError(tr("La curva necesita entre 2 y 12 puntos"))
     last_t = -1
     for t, v in p.fan_curve:
         if not (0 <= t <= 110 and 0 <= v <= 100):
-            raise ValidationError("Punto de curva fuera de rango")
+            raise ValidationError(tr("Punto de curva fuera de rango"))
         if t <= last_t:
-            raise ValidationError("Las temperaturas de la curva deben ir en aumento")
+            raise ValidationError(tr("Las temperaturas de la curva deben ir en aumento"))
         last_t = t
     if not isinstance(p.apply_on_boot, bool):
-        raise ValidationError("apply_on_boot inválido")
+        raise ValidationError(tr("apply_on_boot inválido"))
     return p
 
 
@@ -143,10 +149,10 @@ def current_boot_id() -> str:
 
 def default_profiles() -> list[Profile]:
     return [
-        Profile(name="Silencioso", power_limit=None, fan_mode="curve",
+        Profile(name=tk("Silencioso"), power_limit=None, fan_mode="curve",
                 fan_curve=[(35, 30), (55, 35), (70, 50), (80, 75), (86, 100)]),
-        Profile(name="Equilibrado", fan_mode="auto"),
-        Profile(name="Rendimiento", core_offset=100, mem_offset=500, fan_mode="curve",
+        Profile(name=tk("Equilibrado"), fan_mode="auto"),
+        Profile(name=tk("Rendimiento"), core_offset=100, mem_offset=500, fan_mode="curve",
                 fan_curve=[(30, 40), (50, 50), (65, 65), (75, 85), (80, 100)]),
     ]
 
@@ -181,6 +187,30 @@ def save_user_profiles(profiles: list[Profile]) -> None:
     with open(tmp, "w") as f:
         json.dump([p.to_dict() for p in profiles], f, indent=2, ensure_ascii=False)
     os.replace(tmp, USER_PROFILES)
+
+
+def profile_label(name: str) -> str:
+    """Nombre para mostrar: los perfiles de fábrica se guardan en español y se ven en el idioma elegido."""
+    own = {p.name for p in default_profiles()} | {tk("Personalizado"), Profile.name}
+    return tr(name) if name in own else name
+
+
+# --- idioma de la interfaz ---
+def load_language() -> str:
+    try:
+        with open(USER_CONFIG, encoding="utf-8") as f:
+            language = json.load(f)["language"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return "auto"
+    return language if isinstance(language, str) and language in LANGUAGES else "auto"
+
+
+def save_language(language: str) -> None:
+    os.makedirs(USER_DIR, exist_ok=True)
+    tmp = USER_CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"language": language}, f)
+    os.replace(tmp, USER_CONFIG)
 
 
 def read_status() -> dict:

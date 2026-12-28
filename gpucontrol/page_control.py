@@ -13,8 +13,9 @@ from gi.repository import Adw, Gtk
 from .backend import Limits, Sample
 from .common import (FAN_CHANNELS_HELP, badge, fan_lines, fmt, icon, icon_button, label, page_box, section_title,
                      stack_when_narrow)
+from .i18n import tr, tr_message
 from .profile import (ACTIVE_FILE, ANY_OFFSET, DEFAULT_CURVE, Profile, ValidationError, gpu_status,
-                      load_user_profiles, save_user_profiles, validate)
+                      load_user_profiles, profile_label, save_user_profiles, validate)
 from .widgets import FanCurveEditor
 
 if TYPE_CHECKING:
@@ -44,18 +45,18 @@ class ControlPage(Gtk.ScrolledWindow):
     def _build_profile_bar(self) -> Gtk.Box:
         prow = Gtk.Box(spacing=10, css_classes=["panel"])
         prow.append(badge("gpuc-control-symbolic", "accent", 18))
-        prow.append(label("Perfil", ["section-title"], valign=Gtk.Align.CENTER))
+        prow.append(label(tr("Perfil"), ["section-title"], valign=Gtk.Align.CENTER))
         self.profile_model = Gtk.StringList()
         self.profile_dd = Gtk.DropDown(model=self.profile_model, hexpand=False, valign=Gtk.Align.CENTER)
         self.profile_dd.set_size_request(220, -1)
         self.profile_dd.connect("notify::selected", self._profile_selected)
         prow.append(self.profile_dd)
-        save = icon_button("Guardar como…", "gpuc-save-symbolic", valign=Gtk.Align.CENTER)
+        save = icon_button(tr("Guardar como…"), "gpuc-save-symbolic", valign=Gtk.Align.CENTER)
         save.connect("clicked", self._save_as)
         prow.append(save)
-        delete = Gtk.Button(icon_name="gpuc-trash-symbolic", tooltip_text="Eliminar perfil",
+        delete = Gtk.Button(icon_name="gpuc-trash-symbolic", tooltip_text=tr("Eliminar perfil"),
                             valign=Gtk.Align.CENTER)
-        delete.update_property([Gtk.AccessibleProperty.LABEL], ["Eliminar perfil"])
+        delete.update_property([Gtk.AccessibleProperty.LABEL], [tr("Eliminar perfil")])
         delete.connect("clicked", self._delete_profile)
         prow.append(delete)
         prow.append(Gtk.Box(hexpand=True))
@@ -66,29 +67,29 @@ class ControlPage(Gtk.ScrolledWindow):
     def _build_power_panel(self) -> Gtk.Box:
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, css_classes=["panel"])
         left.set_size_request(420, -1)
-        left.append(section_title("Potencia y relojes", "gpuc-power-symbolic"))
-        self.power_scale, self.power_box = self._slider(left, "Límite de potencia", "W",
+        left.append(section_title(tr("Potencia y relojes"), "gpuc-power-symbolic"))
+        self.power_scale, self.power_box = self._slider(left, tr("Límite de potencia"), "W",
                                                         "gpuc-power-symbolic")
-        self.core_scale, self.core_box = self._slider(left, "Offset del núcleo", "MHz",
+        self.core_scale, self.core_box = self._slider(left, tr("Offset del núcleo"), "MHz",
                                                       "gpuc-chip-symbolic")
-        self.mem_scale, self.mem_box = self._slider(left, "Offset de memoria", "MHz",
+        self.mem_scale, self.mem_box = self._slider(left, tr("Offset de memoria"), "MHz",
                                                     "gpuc-vram-symbolic")
-        left.append(label("El offset de memoria usa las unidades de NVML: equivale a la mitad del "
-                          "«transfer rate offset» de nvidia-settings. Sube en pasos pequeños y "
-                          "prueba la estabilidad.", ["small-dim"], wrap=True))
+        left.append(label(tr("El offset de memoria usa las unidades de NVML: equivale a la mitad del "
+                             "«transfer rate offset» de nvidia-settings. Sube en pasos pequeños y "
+                             "prueba la estabilidad."), ["small-dim"], wrap=True))
         boot = Gtk.Box(spacing=12)
         boot.append(badge("gpuc-boot-symbolic", "accent", 14, ["small-badge"]))
-        boot_lbl = label("Aplicar al iniciar el sistema", hexpand=True, valign=Gtk.Align.CENTER)
+        boot_lbl = label(tr("Aplicar al iniciar el sistema"), hexpand=True, valign=Gtk.Align.CENTER)
         boot.append(boot_lbl)
         self.boot_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        self.boot_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Aplicar al iniciar el sistema"])
+        self.boot_switch.update_property([Gtk.AccessibleProperty.LABEL], [tr("Aplicar al iniciar el sistema")])
         boot.append(self.boot_switch)
         left.append(boot)
         left.append(Gtk.Box(vexpand=True))
         btns = Gtk.Box(spacing=8, homogeneous=False)
-        reset = icon_button("Restablecer de fábrica", "gpuc-reset-symbolic", ["big-button"], hexpand=True)
+        reset = icon_button(tr("Restablecer de fábrica"), "gpuc-reset-symbolic", ["big-button"], hexpand=True)
         reset.connect("clicked", lambda *_: self._reset())
-        apply = icon_button("Aplicar cambios", "gpuc-ok-symbolic", ["big-button", "suggested-action"], hexpand=True)
+        apply = icon_button(tr("Aplicar cambios"), "gpuc-ok-symbolic", ["big-button", "suggested-action"], hexpand=True)
         apply.connect("clicked", lambda *_: self._apply())
         btns.append(reset)
         btns.append(apply)
@@ -109,15 +110,15 @@ class ControlPage(Gtk.ScrolledWindow):
 
     def _build_fan_modes(self) -> Gtk.Box:
         head = Gtk.Box(spacing=10)
-        title = section_title("Ventilador", "gpuc-fan-symbolic")
+        title = section_title(tr("Ventilador"), "gpuc-fan-symbolic")
         title.set_hexpand(True)
         head.append(title)
         modes = Gtk.Box(css_classes=["linked"])
         self.mode_btns = {}
         first = None
-        for key, text, icon_name in (("auto", "Automático", "gpuc-fan-symbolic"),
-                                     ("curve", "Curva", "gpuc-curve-symbolic"),
-                                     ("fixed", "Fijo", "gpuc-fixed-symbolic")):
+        for key, text, icon_name in (("auto", tr("Automático"), "gpuc-fan-symbolic"),
+                                     ("curve", tr("Curva"), "gpuc-curve-symbolic"),
+                                     ("fixed", tr("Fijo"), "gpuc-fixed-symbolic")):
             b = Gtk.ToggleButton(group=first, css_classes=["mode-btn"])
             b.set_child(Adw.ButtonContent(icon_name=icon_name, label=text))
             b.connect("toggled", self._mode_changed)
@@ -132,7 +133,7 @@ class ControlPage(Gtk.ScrolledWindow):
         auto.append(badge("gpuc-fan-symbolic", "violet", 30, ["big"]))
         self.auto_big = label("—", ["gpu-title", "mono"], xalign=0.5)
         auto.append(self.auto_big)
-        auto.append(label("El driver controla los ventiladores según su curva de fábrica.",
+        auto.append(label(tr("El driver controla los ventiladores según su curva de fábrica."),
                           ["tile-sub"], xalign=0.5, wrap=True))
         return auto
 
@@ -141,19 +142,19 @@ class ControlPage(Gtk.ScrolledWindow):
         self.curve = FanCurveEditor()
         curve.append(self.curve)
         hrow = Gtk.Box(spacing=10)
-        hrow.append(label("Histéresis al bajar", ["spec-key"], hexpand=True))
+        hrow.append(label(tr("Histéresis al bajar"), ["spec-key"], hexpand=True))
         self.hyst = Gtk.SpinButton.new_with_range(0, 15, 1)
-        self.hyst.update_property([Gtk.AccessibleProperty.LABEL], ["Histéresis en grados"])
+        self.hyst.update_property([Gtk.AccessibleProperty.LABEL], [tr("Histéresis en grados")])
         hrow.append(self.hyst)
         hrow.append(label("°C", ["spec-key"]))
         curve.append(hrow)
-        curve.append(label("Arrastra los puntos · doble clic agrega uno · clic derecho lo quita",
+        curve.append(label(tr("Arrastra los puntos · doble clic agrega uno · clic derecho lo quita"),
                            ["small-dim"]))
         return curve
 
     def _build_fixed_fan(self) -> Gtk.Box:
         fixed = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER)
-        self.fixed_scale, _ = self._slider(fixed, "Velocidad fija", "%", "gpuc-fixed-symbolic")
+        self.fixed_scale, _ = self._slider(fixed, tr("Velocidad fija"), "%", "gpuc-fixed-symbolic")
         return fixed
 
     def _slider(self, parent, title, unit, icon_name):
@@ -182,13 +183,13 @@ class ControlPage(Gtk.ScrolledWindow):
             self.power_scale.clear_marks()
             if lim.power_default:
                 self.power_scale.add_mark(lim.power_default, Gtk.PositionType.BOTTOM,
-                                          f"Fábrica {lim.power_default:.0f}")
+                                          tr("Fábrica {watts}", watts=f"{lim.power_default:.0f}"))
             self.power_scale.set_value(sample.power_limit if sample and sample.power_limit
                                        else lim.power_default or lim.power_max)
         for scale, rng, box in ((self.core_scale, lim.core_offset, self.core_box),
                                 (self.mem_scale, lim.mem_offset, self.mem_box)):
             box.set_sensitive(rng is not None)
-            box.set_tooltip_text(None if rng else "No soportado por este driver o tarjeta")
+            box.set_tooltip_text(None if rng else tr("No soportado por este driver o tarjeta"))
             if rng:
                 cur, lo, hi = rng
                 scale.set_range(lo, hi)
@@ -212,9 +213,9 @@ class ControlPage(Gtk.ScrolledWindow):
             return
         self.load_profile(prof)
         if gpu_status(self.win.static.uuid).get("profile"):
-            self.status.set_label(f"Perfil aplicado: {prof.name}")
+            self.status.set_label(tr("Perfil aplicado: {name}", name=profile_label(prof.name)))
         else:   # p. ej. tras reiniciar el equipo sin «Aplicar al iniciar»
-            self.status.set_label(f"Último perfil: {prof.name} (ahora sin aplicar)")
+            self.status.set_label(tr("Último perfil: {name} (ahora sin aplicar)", name=profile_label(prof.name)))
 
     def load_profile(self, p: Profile):
         self._loading = True
@@ -246,11 +247,16 @@ class ControlPage(Gtk.ScrolledWindow):
                        fan_curve=self.curve.get_points(), hysteresis=int(self.hyst.get_value()),
                        apply_on_boot=self.boot_switch.get_active())
 
+    def copy_from(self, other: ControlPage) -> None:
+        """Conserva lo que se estaba ajustando al volver a crear la ventana."""
+        self._refresh_profile_model(other.profile_dd.get_selected() - 1 if other.profile_dd.get_selected() else None)
+        self.load_profile(other.current_profile())
+
     # --- perfiles de usuario ---
     def _refresh_profile_model(self, select: int | None = None):
         self._loading = True
         self.profile_model.splice(0, self.profile_model.get_n_items(),
-                                  ["Ajustes actuales"] + [p.name for p in self.profiles])
+                                  [tr("Ajustes actuales")] + [profile_label(p.name) for p in self.profiles])
         self.profile_dd.set_selected(select + 1 if select is not None else 0)
         self._loading = False
 
@@ -262,11 +268,11 @@ class ControlPage(Gtk.ScrolledWindow):
             self.load_profile(self.profiles[i])
 
     def _save_as(self, *_):
-        dialog = Adw.AlertDialog(heading="Guardar perfil", body="Nombre del perfil:")
-        entry = Gtk.Entry(text=self.current_profile().name, activates_default=True)
+        dialog = Adw.AlertDialog(heading=tr("Guardar perfil"), body=tr("Nombre del perfil:"))
+        entry = Gtk.Entry(text=profile_label(self.current_profile().name), activates_default=True)
         dialog.set_extra_child(entry)
-        dialog.add_response("cancel", "Cancelar")
-        dialog.add_response("save", "Guardar")
+        dialog.add_response("cancel", tr("Cancelar"))
+        dialog.add_response("save", tr("Guardar"))
         dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("save")
 
@@ -274,15 +280,15 @@ class ControlPage(Gtk.ScrolledWindow):
             name = "".join(c for c in entry.get_text() if c.isprintable()).strip()[:40]
             if response != "save" or not name:
                 return
-            prof = self.current_profile(name)
-            idx = next((i for i, p in enumerate(self.profiles) if p.name == name), None)
+            idx = next((i for i, p in enumerate(self.profiles) if name in (p.name, profile_label(p.name))), None)
+            prof = self.current_profile(name if idx is None else self.profiles[idx].name)
             if idx is None:
                 self.profiles.append(prof)
                 idx = len(self.profiles) - 1
             else:
                 self.profiles[idx] = prof
             self._refresh_profile_model(idx)
-            self._store_profiles(f"Perfil «{name}» guardado")
+            self._store_profiles(tr("Perfil «{name}» guardado", name=name))
 
         dialog.connect("response", done)
         dialog.present(self.win)
@@ -290,17 +296,17 @@ class ControlPage(Gtk.ScrolledWindow):
     def _delete_profile(self, *_):
         i = self.profile_dd.get_selected() - 1
         if not (0 <= i < len(self.profiles)):
-            self.win.toast("Elige un perfil guardado para eliminarlo")
+            self.win.toast(tr("Elige un perfil guardado para eliminarlo"))
             return
-        name = self.profiles.pop(i).name
+        name = profile_label(self.profiles.pop(i).name)
         self._refresh_profile_model()
-        self._store_profiles(f"Perfil «{name}» eliminado")
+        self._store_profiles(tr("Perfil «{name}» eliminado", name=name))
 
     def _store_profiles(self, ok_msg: str):
         try:
             save_user_profiles(self.profiles)
         except OSError as e:
-            self.win.toast(f"No se pudieron guardar los perfiles: {e.strerror}")
+            self.win.toast(tr("No se pudieron guardar los perfiles: {error}", error=e.strerror))
             return
         self.win.toast(ok_msg)
 
@@ -321,21 +327,22 @@ class ControlPage(Gtk.ScrolledWindow):
             self.win.toast(str(e))
             return
         payload = json.dumps({"gpu": self.win.static.uuid, "profile": prof.to_dict()})
-        self.win.run_helper(["apply"], payload, f"Perfil «{prof.name}» aplicado",
-                            lambda: self.status.set_label(f"Perfil aplicado: {prof.name}"))
+        self.win.run_helper(["apply"], payload, tr("Perfil «{name}» aplicado", name=profile_label(prof.name)),
+                            lambda: self.status.set_label(tr("Perfil aplicado: {name}",
+                                                             name=profile_label(prof.name))))
 
     def _reset(self):
-        self.win.run_helper(["reset", self.win.static.uuid], None, "Valores de fábrica restaurados",
+        self.win.run_helper(["reset", self.win.static.uuid], None, tr("Valores de fábrica restaurados"),
                             self._after_reset)
 
     def _after_reset(self):
         lim = self.lim
-        self.load_profile(Profile(name="Fábrica", power_limit=lim.power_default, fan_mode="auto"))
-        self.status.set_label("Valores de fábrica")
+        self.load_profile(Profile(power_limit=lim.power_default, fan_mode="auto"))
+        self.status.set_label(tr("Valores de fábrica"))
 
     def show_errors(self, errors: list[str]):
         if errors:
-            self.status.set_label("Errores al aplicar: " + "; ".join(errors))
+            self.status.set_label(tr("Errores al aplicar: ") + "; ".join(map(tr_message, errors)))
         self.status.set_css_classes(["err-text" if errors else "small-dim"])
 
     def update(self, x: Sample):
@@ -343,6 +350,7 @@ class ControlPage(Gtk.ScrolledWindow):
         self.curve.set_live(x.temp, fan)
         self.auto_big.set_label(fmt(fan, " %"))
         self.fan_live.set_label(
-            f"Ahora: {fmt(x.temp, ' °C')} · objetivo {fmt(x.fan_target[0] if x.fan_target else None, '%')}\n"
+            tr("Ahora: {temp} · objetivo {target}", temp=fmt(x.temp, " °C"),
+               target=fmt(x.fan_target[0] if x.fan_target else None, "%")) + "\n"
             + "\n".join(fan_lines(x.fan_channels)))
-        self.fan_live.set_tooltip_text(FAN_CHANNELS_HELP if x.fan_channels else None)
+        self.fan_live.set_tooltip_text(tr(FAN_CHANNELS_HELP) if x.fan_channels else None)

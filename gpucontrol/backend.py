@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import chips, nvml
+from .i18n import tr
 from .nvml import CLOCK_GRAPHICS, CLOCK_MEM, CLOCK_VIDEO, safe
 
 VENDORS = {
@@ -151,7 +152,7 @@ class NvmlBackend:
             s.bus_id = pci["bus_id"].lower().removeprefix("00000000:")
             s.device_id = f"{pci['vendor_id']:04X} {pci['device_id']:04X}"
             s.subsystem = f"{pci['subsys_vendor']:04X} {pci['subsys_device']:04X}"
-            s.vendor = VENDORS.get(pci["subsys_vendor"], f"Desconocido ({pci['subsys_vendor']:04X})")
+            s.vendor = VENDORS.get(pci["subsys_vendor"], f"PCI {pci['subsys_vendor']:04X}")
         s.uuid = safe(d.uuid, default="—")
         s.vbios = safe(d.vbios, default="—")
         s.driver = safe(nvml.driver_version, default="—")
@@ -252,7 +253,8 @@ class MockBackend:
         return 1
 
     def static(self, i: int) -> StaticInfo:
-        s = StaticInfo(index=0, name="NVIDIA GeForce RTX 3080 Ti (simulada)", vendor="[FABRICANTE]",
+        s = StaticInfo(index=0, name=f"NVIDIA GeForce RTX 3080 Ti ({tr('simulada')})",
+                       vendor=tr("[FABRICANTE]"),
                        bus_id="01:00.0", device_id="10DE 2208", subsystem="0000 0000",
                        uuid="GPU-00000000-0000-0000-0000-000000000000", vbios="94.02.xx.xx.xx",
                        driver="580.xx", cuda="13.0", nvml="13.580.xx", architecture="Ampere",

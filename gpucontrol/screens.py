@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from .edid import Edid, read_edid
+from .i18n import decimal, tr
 from .profile import USER_DIR
 
 SAVED_FILE = os.path.join(USER_DIR, "monitores.conf")
@@ -63,14 +64,14 @@ class Mode:
 
     @property
     def rate(self) -> str:
-        return f"{self.mhz / 1000:.2f}".rstrip("0").rstrip(".").replace(".", ",") + " Hz"
+        return decimal(f"{self.mhz / 1000:.2f}".rstrip("0").rstrip(".")) + " Hz"
 
     @property
     def command(self) -> str:
         return f"{self.width}x{self.height}@{self.mhz / 1000:.3f}Hz"
 
     def __str__(self) -> str:
-        return f"{self.width}×{self.height} a {self.rate}"
+        return f"{self.width}×{self.height} " + tr("a {rate}", rate=self.rate)
 
 
 @dataclass(frozen=True)
@@ -320,13 +321,13 @@ class Desktop:
                 return
             if time.monotonic() > deadline:
                 if not wrong:
-                    raise ScreenError(f"{', '.join(stuck)} no aceptó el cambio de VRR", "vrr")
+                    raise ScreenError(tr("{names} no aceptó el cambio de VRR", names=", ".join(stuck)), "vrr")
                 kind = "ignored" if all(name in now for name in wrong) else "gone"
-                raise ScreenError(f"{', '.join(wrong)} no adoptó el modo pedido", kind)
+                raise ScreenError(tr("{names} no adoptó el modo pedido", names=", ".join(wrong)), kind)
             time.sleep(0.1)
 
     def power_cycle(self, name: str, pause: float) -> None:
-        raise ScreenError(f"no se puede cortar la señal de {name} en {self.label}")
+        raise ScreenError(tr("no se puede cortar la señal de {name} en {desktop}", name=name, desktop=self.label))
 
     def saved(self) -> bool:
         return False
@@ -354,7 +355,7 @@ class SwayScreens(Desktop):
             while len(data) < size:
                 chunk = sock.recv(size - len(data))
                 if not chunk:
-                    raise ScreenError("sway cerró la conexión")
+                    raise ScreenError(tr("sway cerró la conexión"))
                 data += chunk
             return data
 
@@ -367,15 +368,15 @@ class SwayScreens(Desktop):
                 size, _kind = struct.unpack("=II", read(sock, len(IPC_MAGIC) + 8)[len(IPC_MAGIC):])
                 return json.loads(read(sock, size))
         except TimeoutError as e:
-            raise ScreenError("sway no responde", "timeout") from e
+            raise ScreenError(tr("sway no responde"), "timeout") from e
         except OSError as e:
-            raise ScreenError(f"no se pudo hablar con sway ({e.strerror})") from e
+            raise ScreenError(tr("no se pudo hablar con sway ({error})", error=e.strerror)) from e
         except ValueError as e:
-            raise ScreenError("respuesta de sway ilegible") from e
+            raise ScreenError(tr("respuesta de sway ilegible")) from e
 
     def _command(self, commands: str) -> None:
         results = self._request(RUN_COMMAND, commands, timeout=COMMAND_TIMEOUT)
-        errors = [r.get("error") or "sway rechazó la orden" for r in results if not r.get("success")]
+        errors = [r.get("error") or tr("sway rechazó la orden") for r in results if not r.get("success")]
         if errors:
             raise ScreenError(errors[0], "rejected")
 
@@ -383,7 +384,7 @@ class SwayScreens(Desktop):
         try:
             return [replace(s, edid=read_edid(s.name)) for s in parse_outputs(self._request(GET_OUTPUTS))]
         except (KeyError, TypeError, AttributeError) as e:
-            raise ScreenError("respuesta de sway ilegible") from e
+            raise ScreenError(tr("respuesta de sway ilegible")) from e
 
     def _change(self, before: list[Screen], after: list[Screen]) -> None:
         self._command(layout_commands(before, after))
@@ -435,7 +436,7 @@ class SwayScreens(Desktop):
     def config_path(self) -> str:
         path = self._request(GET_VERSION).get("loaded_config_file_name")
         if not path:
-            raise ScreenError("sway no dice qué configuración usa")
+            raise ScreenError(tr("sway no dice qué configuración usa"))
         return path
 
     def _read_config(self) -> str:
@@ -443,7 +444,7 @@ class SwayScreens(Desktop):
             with open(self.config_path(), encoding="utf-8", errors="replace") as f:
                 return f.read()
         except OSError as e:
-            raise ScreenError(f"no se pudo leer la configuración de sway: {e.strerror}") from e
+            raise ScreenError(tr("no se pudo leer la configuración de sway: {error}", error=e.strerror)) from e
 
     def is_included(self) -> bool:
         return any(line.strip() == include_line() for line in self._read_config().splitlines())
@@ -458,7 +459,7 @@ class SwayScreens(Desktop):
                 f.write(("" if ends_well else "\n") + "\n# Resolución y posición de los monitores (GPU Control)\n"
                         + include_line() + "\n")
         except OSError as e:
-            raise ScreenError(f"no se pudo escribir en {path}: {e.strerror}") from e
+            raise ScreenError(tr("no se pudo escribir en {path}: {error}", path=path, error=e.strerror)) from e
         return path
 
 

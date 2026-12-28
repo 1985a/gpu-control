@@ -2,20 +2,21 @@
 
 Clave: Device ID PCI (vendor 10DE). Si tu tarjeta no está, esos campos salen como "—".
 """
+from .i18n import tk
 
 CHIPS = {
     # GeForce RTX 3080 Ti (GA102-225) — también la revisión LHR comparte ID
     0x2208: {
         "chip": "GA102",
         "process": "8 nm (Samsung 8N)",
-        "transistors": "28 300 millones",
+        "transistors": tk("28 300 millones"),
         "die": "628 mm²",
         "rops": 112,
         "tmus": 320,
         "tensor": 320,
         "rt": 80,
         "mem_type": "GDDR6X",
-        "release": "3 jun 2021",
+        "release": tk("3 jun 2021"),
     },
 }
 

@@ -12,6 +12,8 @@ import ctypes
 from ctypes import (Structure, byref, c_char, c_char_p, c_int, c_uint,
                     c_ulonglong, c_void_p, create_string_buffer, sizeof)
 
+from .i18n import tk
+
 # --- Códigos y constantes -------------------------------------------------
 NVML_SUCCESS = 0
 NVML_ERROR_NOT_SUPPORTED = 3
@@ -32,15 +34,15 @@ ARCHITECTURES = {
 
 # Motivos por los que la GPU baja sus relojes (clocks event / throttle reasons)
 EVENT_REASONS = [
-    (0x0000000000000001, "Inactiva"),
-    (0x0000000000000002, "Reloj de aplicación"),
-    (0x0000000000000004, "Potencia"),
-    (0x0000000000000008, "Freno de hardware"),
-    (0x0000000000000010, "Sync boost"),
-    (0x0000000000000020, "Térmico (software)"),
-    (0x0000000000000040, "Térmico (hardware)"),
-    (0x0000000000000080, "Freno de potencia (hardware)"),
-    (0x0000000000000100, "Reloj de pantalla"),
+    (0x0000000000000001, tk("Inactiva")),
+    (0x0000000000000002, tk("Reloj de aplicación")),
+    (0x0000000000000004, tk("Potencia")),
+    (0x0000000000000008, tk("Freno de hardware")),
+    (0x0000000000000010, tk("Sync boost")),
+    (0x0000000000000020, tk("Térmico (software)")),
+    (0x0000000000000040, tk("Térmico (hardware)")),
+    (0x0000000000000080, tk("Freno de potencia (hardware)")),
+    (0x0000000000000100, tk("Reloj de pantalla")),
 ]
 
 
@@ -117,7 +119,7 @@ def _load() -> ctypes.CDLL:
             except OSError:
                 continue
         if _lib is None:
-            raise NVMLError(-1, "No se encontró libnvidia-ml.so.1 (instala nvidia-utils)")
+            raise NVMLError(-1, tk("No se encontró libnvidia-ml.so.1 (instala nvidia-utils)"))
         _lib.nvmlErrorString.restype = c_char_p
     return _lib
 
@@ -127,7 +129,7 @@ def _fn(name: str):
     try:
         return getattr(lib, name)
     except AttributeError:
-        raise NVMLError(NVML_ERROR_FUNCTION_NOT_FOUND, f"{name} no existe en este driver") from None
+        raise NVMLError(NVML_ERROR_FUNCTION_NOT_FOUND, f"{name}: no existe en este driver") from None
 
 
 def _call(name: str, *args) -> None:
@@ -220,7 +222,7 @@ class Device:
 
     def architecture(self) -> str:
         a = _uint("nvmlDeviceGetArchitecture", self.handle)
-        return ARCHITECTURES.get(a, f"Desconocida ({a})")
+        return ARCHITECTURES.get(a, f"? ({a})")
 
     def cuda_cores(self) -> int:
         return _uint("nvmlDeviceGetNumGpuCores", self.handle)

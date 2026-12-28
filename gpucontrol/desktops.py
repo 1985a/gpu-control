@@ -11,6 +11,7 @@ import subprocess
 from dataclasses import replace
 
 from .edid import read_edid
+from .i18n import tk, tr
 from .screens import (COMMAND_TIMEOUT, Context, Desktop, MockScreens, Mode, Screen, ScreenError, SwayScreens, by_place,
                       changes, free_ports, plugged_connectors)
 
@@ -19,12 +20,12 @@ def run_tool(*args: str, timeout: float = 5) -> str:
     try:
         done = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
-        raise ScreenError(f"{args[0]} no responde", "timeout") from e
+        raise ScreenError(tr("{tool} no responde", tool=args[0]), "timeout") from e
     except OSError as e:
-        raise ScreenError(f"no se pudo ejecutar {args[0]} ({e.strerror})") from e
+        raise ScreenError(tr("no se pudo ejecutar {tool} ({error})", tool=args[0], error=e.strerror)) from e
     if done.returncode:
         lines = (done.stderr or done.stdout).strip().splitlines()
-        raise ScreenError(lines[-1] if lines else f"{args[0]} falló", "rejected")
+        raise ScreenError(lines[-1] if lines else tr("{tool} falló", tool=args[0]), "rejected")
     return done.stdout
 
 
@@ -32,7 +33,7 @@ def run_json(*args: str):
     try:
         return json.loads(run_tool(*args))
     except ValueError as e:
-        raise ScreenError(f"respuesta de {args[0]} ilegible") from e
+        raise ScreenError(tr("respuesta de {tool} ilegible", tool=args[0])) from e
 
 
 class OtherDesktop(Desktop):
@@ -40,7 +41,7 @@ class OtherDesktop(Desktop):
         try:
             found = self._read()
         except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
-            raise ScreenError(f"respuesta de {self.label} ilegible") from e
+            raise ScreenError(tr("respuesta de {desktop} ilegible", desktop=self.label)) from e
         return by_place([self._with_edid(s) for s in found])
 
     def _read(self) -> list[Screen]:
@@ -61,7 +62,7 @@ class OtherDesktop(Desktop):
 
 class KdeScreens(OtherDesktop):
     label = "KDE Plasma"
-    note = "KDE Plasma recuerda estos cambios para las próximas sesiones."
+    note = tk("KDE Plasma recuerda estos cambios para las próximas sesiones.")
     ROTATED = 2 | 8 | 32 | 128   # izquierda y derecha, también reflejadas
     NEVER, AUTOMATIC = 0, 2
 
@@ -94,7 +95,7 @@ class KdeScreens(OtherDesktop):
         for c in changes(before, after):
             if c.mode:
                 if (c.name, c.mode) not in ids:
-                    raise ScreenError(f"{c.name} ya no ofrece {c.mode}", "rejected")
+                    raise ScreenError(tr("{name} ya no ofrece {mode}", name=c.name, mode=c.mode), "rejected")
                 args.append(f"output.{c.name}.mode.{ids[c.name, c.mode]}")
             if c.moved:
                 args.append(f"output.{c.name}.position.{c.x},{c.y}")
@@ -106,7 +107,7 @@ class KdeScreens(OtherDesktop):
 class GnomeScreens(OtherDesktop):
     """Habla con Mutter por D-Bus. El VRR de GNOME no es un interruptor: cada modo tiene su variante variable."""
     label = "GNOME"
-    note = "GNOME recuerda estos cambios para las próximas sesiones cuando los conservas en su aviso."
+    note = tk("GNOME recuerda estos cambios para las próximas sesiones cuando los conservas en su aviso.")
     asks = True
     BUS = "org.gnome.Mutter.DisplayConfig"
     PERSISTENT, PHYSICAL, BT2100 = 2, 2, 1
@@ -172,7 +173,7 @@ class GnomeScreens(OtherDesktop):
                 # al cambiar de modo puede no existir la variante variable: mejor fija que nada
                 raw = modes.get((mode, variable)) or modes.get((mode, False))
                 if raw is None:
-                    raise ScreenError(f"{name} ya no ofrece {mode}", "rejected")
+                    raise ScreenError(tr("{name} ya no ofrece {mode}", name=name, mode=mode), "rejected")
                 scale = min(raw[5], key=lambda allowed: abs(allowed - scale)) if raw[5] else scale
                 # lo que no se repite vuelve a su valor de fábrica: sin esto se apagaría el HDR
                 keep = {key: GLib.Variant("u", about[key]) for key in ("color-mode", "rgb-range") if key in about}
@@ -190,7 +191,7 @@ class GnomeScreens(OtherDesktop):
 class WlrScreens(OtherDesktop):
     """Hyprland, labwc, Wayfire, river, niri…: los que admiten el protocolo de `wlr-randr`."""
     label = "wlr-randr"
-    note = "El cambio dura esta sesión. Para fijarlo, escríbelo en la configuración de tu escritorio."
+    note = tk("El cambio dura esta sesión. Para fijarlo, escríbelo en la configuración de tu escritorio.")
 
     def _read(self) -> list[Screen]:
         screens = []
@@ -231,14 +232,14 @@ def open_screens(mock: bool) -> tuple[Desktop | None, str]:
     if "KDE" in names:
         if shutil.which("kscreen-doctor"):
             return KdeScreens(), ""
-        return None, "En KDE Plasma hace falta «kscreen-doctor», del paquete libkscreen."
+        return None, tr("En KDE Plasma hace falta «kscreen-doctor», del paquete libkscreen.")
     if "GNOME" in names:
         return GnomeScreens(), ""
     if not shutil.which("wlr-randr"):
-        return None, ("Instala «wlr-randr» y vuelve a abrir el programa: funciona en Hyprland, labwc, Wayfire y "
-                      "otros. Si tu escritorio no lo admite, usa sus propios ajustes de pantalla.")
+        return None, (tr("Instala «wlr-randr» y vuelve a abrir el programa: funciona en Hyprland, labwc, Wayfire y "
+                         "otros. Si tu escritorio no lo admite, usa sus propios ajustes de pantalla."))
     try:
         run_tool("wlr-randr", "--json", timeout=3)
     except ScreenError:
-        return None, "Tu escritorio no deja que otros programas cambien los monitores: usa sus propios ajustes."
+        return None, tr("Tu escritorio no deja que otros programas cambien los monitores: usa sus propios ajustes.")
     return WlrScreens(), ""

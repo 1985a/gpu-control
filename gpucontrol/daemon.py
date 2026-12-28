@@ -102,7 +102,7 @@ class Gpu:
 
     def fans_auto(self) -> None:
         for f in range(self.fans):
-            self._try(f"Ventilador {f} automático", self.dev.set_fan_auto, f)
+            self._try(f"Ventilador automático {f}", self.dev.set_fan_auto, f)
 
     def apply(self) -> None:
         prof = self.prof

@@ -13,6 +13,7 @@ from . import APP_ID
 from .backend import Sample, StaticInfo
 from .common import (badge, clear, fan_count_text, fan_tooltip, fmt, icon, icon_button, icon_pill, label,
                      page_box, panel, set_badge, stack_when_narrow, temp_level)
+from .i18n import tk, tr
 from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, RingGauge
 
 if TYPE_CHECKING:
@@ -61,9 +62,9 @@ class SummaryPage(Gtk.ScrolledWindow):
         col.append(self.pills)
         head.append(col)
         btns = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-        copy = icon_button("Copiar info", "gpuc-copy-symbolic", ["big-button"])
+        copy = icon_button(tr("Copiar info"), "gpuc-copy-symbolic", ["big-button"])
         copy.connect("clicked", lambda *_: self.win.copy_report())
-        export = icon_button("Exportar reporte", "gpuc-export-symbolic", ["big-button", "suggested-action"])
+        export = icon_button(tr("Exportar reporte"), "gpuc-export-symbolic", ["big-button", "suggested-action"])
         export.connect("clicked", lambda *_: self.win.export_report())
         btns.append(copy)
         btns.append(export)
@@ -72,29 +73,29 @@ class SummaryPage(Gtk.ScrolledWindow):
 
     def _build_gauges(self) -> Gtk.Grid:
         gauges = Gtk.Grid(column_spacing=12, column_homogeneous=True)
-        self.g_temp = RingGauge("Temperatura", ORANGE, "gpuc-temp-symbolic")
-        self.g_util = RingGauge("Uso GPU", ACCENT, "gpuc-util-symbolic")
+        self.g_temp = RingGauge(tr("Temperatura"), ORANGE, "gpuc-temp-symbolic")
+        self.g_util = RingGauge(tr("Uso GPU"), ACCENT, "gpuc-util-symbolic")
         self.g_vram = RingGauge("VRAM", BLUE, "gpuc-vram-symbolic")
-        self.g_power = RingGauge("Consumo", PINK, "gpuc-power-symbolic")
-        self.g_fan = RingGauge("Ventilador", VIOLET, "gpuc-fan-symbolic")
+        self.g_power = RingGauge(tr("Consumo"), PINK, "gpuc-power-symbolic")
+        self.g_fan = RingGauge(tr("Ventilador"), VIOLET, "gpuc-fan-symbolic")
         self.gauges = (self.g_temp, self.g_util, self.g_vram, self.g_power, self.g_fan)
         for i, g in enumerate(self.gauges):
             gauges.attach(g, i, 0, 1, 1)
         return gauges
 
     def _build_specs(self) -> Gtk.Box:
-        specs = panel("Especificaciones", icon_name="gpuc-chip-symbolic")
+        specs = panel(tr("Especificaciones"), icon_name="gpuc-chip-symbolic")
         specs.set_hexpand(True)
         self.spec_grid = Gtk.Grid(column_spacing=28, column_homogeneous=True)
         specs.append(self.spec_grid)
         return specs
 
     def _build_clocks(self) -> Gtk.Box:
-        clocks = panel("Relojes", spacing=14, icon_name="gpuc-clock-symbolic")
+        clocks = panel(tr("Relojes"), spacing=14, icon_name="gpuc-clock-symbolic")
         clocks.set_size_request(340, -1)
-        self.c_core = self._clock_row(clocks, "Núcleo", "", "gpuc-chip-symbolic")
-        self.c_mem = self._clock_row(clocks, "Memoria", "blue", "gpuc-vram-symbolic")
-        self.c_vid = self._clock_row(clocks, "Video (NVENC/NVDEC)", "violet", "gpuc-codec-symbolic")
+        self.c_core = self._clock_row(clocks, tr("Núcleo"), "", "gpuc-chip-symbolic")
+        self.c_mem = self._clock_row(clocks, tr("Memoria"), "blue", "gpuc-vram-symbolic")
+        self.c_vid = self._clock_row(clocks, tr("Video (NVENC/NVDEC)"), "violet", "gpuc-codec-symbolic")
         clocks.append(Gtk.Box(vexpand=True))
         lim = Gtk.Box(spacing=12, css_classes=["limiter"])
         self.limiter_badge = badge("gpuc-idle-symbolic", "idle", 16, ["small-badge"])
@@ -138,20 +139,22 @@ class SummaryPage(Gtk.ScrolledWindow):
                 ("gpuc-chip-symbolic", f"Driver {s.driver}", ""), ("gpuc-compute-symbolic", f"CUDA {s.cuda}", ""),
                 ("gpuc-pstate-symbolic", f"VBIOS {s.vbios}", ""), ("gpuc-link-symbolic", s.kernel_module, ""),
                 ("gpuc-ok-symbolic" if s.persistence else "gpuc-warn-symbolic",
-                 "Persistencia ON" if s.persistence else "Persistencia OFF", "ok" if s.persistence else "warn")):
+                 tr("Persistencia ON") if s.persistence else tr("Persistencia OFF"),
+                 "ok" if s.persistence else "warn")):
             self.pills.append(icon_pill(icon_name, text, css))
 
         self._show_specs([
-            ("Arquitectura", s.architecture), ("Tipo de memoria", s.mem_type),
-            ("Chip", s.chip), ("Tamaño", fmt(s.mem_total_mb, " MB")),
-            ("Proceso", s.process), ("Ancho de bus", fmt(s.bus_width, " bit")),
-            ("Transistores", s.transistors), ("Ancho de banda", fmt(s.bandwidth_gbs, " GB/s", digits=1)),
-            ("Tamaño del die", s.die), ("Bus PCIe", s.pcie_max),
-            ("Shaders CUDA", fmt(s.cuda_cores)), ("Bus ID", s.bus_id),
+            (tk("Arquitectura"), s.architecture), (tk("Tipo de memoria"), s.mem_type),
+            ("Chip", s.chip), (tk("Tamaño"), fmt(s.mem_total_mb, " MB")),
+            (tk("Proceso"), s.process), (tk("Ancho de bus"), fmt(s.bus_width, " bit")),
+            (tk("Transistores"), s.transistors), (tk("Ancho de banda"), fmt(s.bandwidth_gbs, " GB/s", digits=1)),
+            (tk("Tamaño del die"), s.die), (tk("Bus PCIe"), s.pcie_max),
+            (tk("Shaders CUDA"), fmt(s.cuda_cores)), ("Bus ID", s.bus_id),
             ("ROPs / TMUs", f"{fmt(s.rops)} / {fmt(s.tmus)}"), ("Device ID", s.device_id),
-            ("Tensor / RT cores", f"{fmt(s.tensor)} / {fmt(s.rt)}"), ("Subsistema", s.subsystem),
-            ("Lanzamiento", s.release), ("Temp. reducción", fmt(s.temp_slowdown, " °C")),
-            ("Boost de fábrica", fmt(s.clock_base_boost, " MHz")), ("Temp. apagado", fmt(s.temp_shutdown, " °C")),
+            ("Tensor / RT cores", f"{fmt(s.tensor)} / {fmt(s.rt)}"), (tk("Subsistema"), s.subsystem),
+            (tk("Lanzamiento"), s.release), (tk("Temp. reducción"), fmt(s.temp_slowdown, " °C")),
+            (tk("Boost de fábrica"), fmt(s.clock_base_boost, " MHz")),
+            (tk("Temp. apagado"), fmt(s.temp_shutdown, " °C")),
         ])
 
     def _show_specs(self, rows: list[tuple[str, str]]) -> None:
@@ -159,8 +162,8 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.spec_values.clear()
         for i, (k, v) in enumerate(rows):
             row = Gtk.Box(css_classes=["spec-row"])
-            row.append(label(k, ["spec-key"], hexpand=True))
-            val = label(v, ["mono"], xalign=1, selectable=True, ellipsize=Pango.EllipsizeMode.END)
+            row.append(label(tr(k), ["spec-key"], hexpand=True))
+            val = label(tr(v), ["mono"], xalign=1, selectable=True, ellipsize=Pango.EllipsizeMode.END)
             row.append(val)
             self.spec_values[k] = val
             self.spec_grid.attach(row, i % 2, i // 2, 1, 1)
@@ -169,7 +172,7 @@ class SummaryPage(Gtk.ScrolledWindow):
         s = self.static
         tmax = s.temp_max or s.temp_slowdown or 100
         self.g_temp.set(x.temp / tmax if x.temp is not None else None, fmt(x.temp, "°"),
-                        f"Límite {fmt(s.temp_slowdown, '°')}")
+                        tr("Límite {value}", value=fmt(s.temp_slowdown, "°")))
         self.g_temp.set_level(temp_level(x.temp, s.temp_slowdown))
         self.g_util.set(x.gpu_util / 100 if x.gpu_util is not None else None, fmt(x.gpu_util, "%"),
                         f"P-State P{x.pstate}" if x.pstate is not None else "")
@@ -179,16 +182,17 @@ class SummaryPage(Gtk.ScrolledWindow):
         else:
             self.g_vram.set(None, "—", "")
         self.g_power.set(x.power / x.power_limit if x.power and x.power_limit else None,
-                         fmt(x.power, "W"), f"Límite {fmt(x.power_limit, ' W')}")
+                         fmt(x.power, "W"), tr("Límite {value}", value=fmt(x.power_limit, " W")))
         fan = x.fan_percent[0] if x.fan_percent else None
         self.g_fan.set(fan / 100 if fan is not None else None, fmt(fan, "%"),
                        fan_count_text(len(x.fan_channels)))
         self.g_fan.set_tooltip_text(fan_tooltip(x.fan_channels))
 
         self._set_clock(self.c_core, x.clock_core, s.clock_max_core,
-                        f"Boost {fmt(s.clock_base_boost)} · Máx {fmt(s.clock_max_core)}")
-        eff = f"{x.clock_mem * 2 / 1000:.1f} Gbps efectivos" if x.clock_mem else ""
-        self._set_clock(self.c_mem, x.clock_mem, s.clock_max_mem, f"{eff} · Máx {fmt(s.clock_max_mem)}")
+                        tr("Boost {boost} · Máx {top}", boost=fmt(s.clock_base_boost), top=fmt(s.clock_max_core)))
+        eff = tr("{rate} Gbps efectivos", rate=f"{x.clock_mem * 2 / 1000:.1f}") if x.clock_mem else ""
+        self._set_clock(self.c_mem, x.clock_mem, s.clock_max_mem, tr("{rate} · Máx {top}",
+                                                                     rate=eff, top=fmt(s.clock_max_mem)))
         self._set_clock(self.c_vid, x.clock_video, s.clock_max_core, "")
         self._update_limiter(x)
         if x.pcie_link:
@@ -204,9 +208,10 @@ class SummaryPage(Gtk.ScrolledWindow):
     def _update_limiter(self, x: Sample) -> None:
         reasons = [r for r in x.reasons if r != "Inactiva"]
         if "Inactiva" in x.reasons and not reasons:
-            self._set_limiter("idle", "gpuc-idle-symbolic", "Estado: <b>en reposo</b>")
+            self._set_limiter("idle", "gpuc-idle-symbolic", tr("Estado: <b>en reposo</b>"))
         elif reasons:
             self._set_limiter("warn", "gpuc-warn-symbolic",
-                              f"Limitado por: <b>{GLib.markup_escape_text(', '.join(reasons))}</b>")
+                              tr("Limitado por: <b>{reasons}</b>",
+                                 reasons=GLib.markup_escape_text(", ".join(map(tr, reasons)))))
         else:
-            self._set_limiter("ok", "gpuc-ok-symbolic", "Limitado por: <b>nada</b> — rinde al máximo")
+            self._set_limiter("ok", "gpuc-ok-symbolic", tr("Limitado por: <b>nada</b> — rinde al máximo"))

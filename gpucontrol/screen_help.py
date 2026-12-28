@@ -5,16 +5,18 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from .i18n import decimal, tk, tr
 from .screens import PORT, Context, Mode, Screen, ScreenError, rearrange
 
-MONITOR = "Apaga el monitor, desenchúfalo de la corriente 10 segundos y vuelve a encenderlo."
-CABLE = "Desconecta y vuelve a conectar el cable en los dos extremos, hasta que haga clic."
-OTHER_CABLE = "Prueba otro cable (DisplayPort 1.4 o HDMI 2.1 para frecuencias altas)."
-INPUT = "En el menú del propio monitor, comprueba que la entrada elegida es la del cable que usas."
-SESSION = "Cierra la sesión y vuelve a entrar."
-COMPUTER = "Reinicia el equipo completo."
-RELINK = "Apaga el equipo completo y desenchufa el monitor de la corriente 10 segundos. Enciende primero el monitor."
-LOWER = "Prueba la misma resolución con una frecuencia más baja."
+MONITOR = tk("Apaga el monitor, desenchúfalo de la corriente 10 segundos y vuelve a encenderlo.")
+CABLE = tk("Desconecta y vuelve a conectar el cable en los dos extremos, hasta que haga clic.")
+OTHER_CABLE = tk("Prueba otro cable (DisplayPort 1.4 o HDMI 2.1 para frecuencias altas).")
+INPUT = tk("En el menú del propio monitor, comprueba que la entrada elegida es la del cable que usas.")
+SESSION = tk("Cierra la sesión y vuelve a entrar.")
+COMPUTER = tk("Reinicia el equipo completo.")
+RELINK = tk("Apaga el equipo completo y desenchufa el monitor de la corriente 10 segundos. "
+            "Enciende primero el monitor.")
+LOWER = tk("Prueba la misma resolución con una frecuencia más baja.")
 BASIC_WIDTH = 1280   # por debajo solo hay modos de emergencia: el monitor no se identificó bien
 
 
@@ -39,23 +41,24 @@ def signal_status(screen: Screen) -> list[Status]:
         return []
     found = []
     if screen.vrr_on:
-        found.append(Status("VRR automático", "Se usa solo a pantalla completa, como en juegos y vídeos.", True)
+        found.append(Status(tr("VRR automático"), tr("Se usa solo a pantalla completa, como en juegos y vídeos."), True)
                      if screen.vrr_auto else
-                     Status("VRR activo", "El monitor puede ajustar su frecuencia a los fotogramas.", True))
+                     Status(tr("VRR activo"), tr("El monitor puede ajustar su frecuencia a los fotogramas."), True))
     elif screen.vrr is False:
-        found.append(Status("VRR no compatible", "Este monitor, con esta conexión, no ofrece frecuencia variable."))
+        found.append(Status(tr("VRR no compatible"), tr("Este monitor, con esta conexión, no ofrece frecuencia "
+                                                        "variable.")))
     elif screen.vrr_on is False:
-        found.append(Status("VRR apagado", "La frecuencia es fija."))
+        found.append(Status(tr("VRR apagado"), tr("La frecuencia es fija.")))
     if screen.hdr_on:
-        found.append(Status("HDR activo", "El escritorio le envía la imagen en HDR.", True))
+        found.append(Status(tr("HDR activo"), tr("El escritorio le envía la imagen en HDR."), True))
     elif screen.hdr:
-        found.append(Status("HDR apagado", "El monitor lo admite. Se activa en los ajustes del escritorio."))
+        found.append(Status(tr("HDR apagado"), tr("El monitor lo admite. Se activa en los ajustes del escritorio.")))
     elif screen.edid and screen.edid.hdr:
-        found.append(Status("HDR no disponible en esta sesión",
-                            "El monitor lo admite, pero el escritorio no lo ofrece ahora. "
-                            "Sway necesita el renderizador Vulkan."))
+        found.append(Status(tr("HDR no disponible en esta sesión"),
+                            tr("El monitor lo admite, pero el escritorio no lo ofrece ahora. "
+                               "Sway necesita el renderizador Vulkan.")))
     elif screen.hdr is False:
-        found.append(Status("HDR no compatible", "Este monitor no declara HDR10."))
+        found.append(Status(tr("HDR no compatible"), tr("Este monitor no declara HDR10.")))
     return found
 
 
@@ -68,13 +71,15 @@ def port_steps(name: str, ctx: Context, screens: Iterable[Screen] = ()) -> tuple
     free = ctx.free.get(name, ())
     same = [p for p in free if p.startswith(f"{kind}-")]
     if free:
-        steps.append(f"Apaga el equipo y pasa el cable de {name} a otro puerto de la tarjeta gráfica. "
-                     f"Sin monitor ahora: {', '.join(same or free)}"
-                     + ("." if same else ", si el monitor tiene esa entrada."))
+        steps.append(tr("Apaga el equipo y pasa el cable de {name} a otro puerto de la tarjeta gráfica. Sin monitor "
+                        "ahora: {ports}",
+                        name=name, ports=", ".join(same or free))
+                     + ("." if same else tr(", si el monitor tiene esa entrada.")))
     swap = next((s for s in screens if s.name != name and s.name.startswith(f"{kind}-")), None)
     if swap:
-        steps.append(f"Con el equipo apagado, intercambia en la tarjeta los cables de {name} y {swap.name} "
-                     f"({swap.title}): un puerto puede fallar con un monitor y servir con otro.")
+        steps.append(tr("Con el equipo apagado, intercambia en la tarjeta los cables de {name} y {other} ({title}): "
+                        "un puerto puede fallar con un monitor y servir con otro.",
+                        name=name, other=swap.name, title=swap.title))
     return (*steps, OTHER_CABLE)
 
 
@@ -90,9 +95,9 @@ def diagnose(screen: Screen, ctx: Context, screens: Iterable[Screen] = ()) -> Pr
     top = screen.withheld() if screen.active and screen.mode else None
     if problem or top is None:
         return problem
-    return Problem(f"El monitor llega a {top}, pero ahora no se puede elegir",
-                   "La tarjeta gráfica no lo ofrece: la conexión con el monitor arrancó a menos velocidad de la "
-                   "que admite, o el cable o el puerto no dan para más.", steps=(RELINK, CABLE, *ports))
+    return Problem(tr("El monitor llega a {top}, pero ahora no se puede elegir", top=top),
+                   tr("La tarjeta gráfica no lo ofrece: la conexión con el monitor arrancó a menos velocidad de la "
+                      "que admite, o el cable o el puerto no dan para más."), steps=(RELINK, CABLE, *ports))
 
 
 def _wrong_mode(screen: Screen, ctx: Context, ports: tuple[str, ...]) -> Problem | None:
@@ -100,39 +105,43 @@ def _wrong_mode(screen: Screen, ctx: Context, ports: tuple[str, ...]) -> Problem
         return None
     best = screen.best()
     if best is None or best.width < BASIC_WIDTH:
-        return Problem("El monitor no se identifica bien",
-                       "No envía su lista de resoluciones completa. Casi siempre es el cable, el puerto o el "
-                       "propio monitor.", steps=(CABLE, MONITOR, *ports, SESSION, COMPUTER))
+        return Problem(tr("El monitor no se identifica bien"),
+                       tr("No envía su lista de resoluciones completa. Casi siempre es el cable, el puerto o el "
+                          "propio monitor."), steps=(CABLE, MONITOR, *ports, SESSION, COMPUTER))
     saved = ctx.saved.get(screen.ident) or ctx.saved.get(screen.name)
     if saved:
         if saved == screen.mode:
             return None
         if saved in screen.modes:
-            return Problem("No está en la resolución guardada", f"Guardaste {saved}, pero está en {screen.mode}.",
+            return Problem(tr("No está en la resolución guardada"), tr("Guardaste {saved}, pero está en {mode}.",
+                                                                       saved=saved, mode=screen.mode),
                            fix=saved)
-        return Problem("Ya no ofrece la resolución guardada",
-                       f"Guardaste {saved} y ahora el monitor no la ofrece. Suele ser el cable o el puerto.",
+        return Problem(tr("Ya no ofrece la resolución guardada"),
+                       tr("Guardaste {saved} y ahora el monitor no la ofrece. Suele ser el cable o el puerto.",
+                          saved=saved),
                        fix=best if best != screen.mode else None,
                        steps=(CABLE, MONITOR, *ports, SESSION, COMPUTER))
     if screen.mode == best:
         return None
     wanted = ctx.requested.get(screen.name)
     if wanted and not supports(screen, wanted):
-        rate = f" a {wanted[2]:g} Hz".replace(".", ",") if wanted[2] else ""
-        return Problem("Parece que se cambió el cable de puerto",
-                       f"Tu configuración de sway pide {wanted[0]}×{wanted[1]}{rate} en {screen.name}, pero ahí está "
-                       f"ahora {screen.title}, que no admite ese modo. Al corregirlo se guarda por monitor, "
-                       "no por puerto.", fix=best)
+        rate = " " + tr("a {rate}", rate=decimal(f"{wanted[2]:g} Hz")) if wanted[2] else ""
+        return Problem(tr("Parece que se cambió el cable de puerto"),
+                       tr("Tu configuración de sway pide {size}{rate} en {name}, pero ahí está ahora {title}, que "
+                          "no admite ese modo. Al corregirlo se guarda por monitor, no por puerto.",
+                          size=f"{wanted[0]}×{wanted[1]}", rate=rate, name=screen.name, title=screen.title), fix=best)
     if screen.mode.size != best.size:
-        return Problem("No usa su resolución nativa", f"Está en {screen.mode} y la suya es {best}: se verá más nítido.",
+        return Problem(tr("No usa su resolución nativa"), tr("Está en {mode} y la suya es {best}: se verá más "
+                                                             "nítido.",
+                                                             mode=screen.mode, best=best),
                        fix=best)
     return None
 
 
 def missing(name: str, ctx: Context, screens: Iterable[Screen] = ()) -> Problem:
     """El kernel ve un monitor en ese conector y sway no."""
-    return Problem(f"Hay un monitor en {name} que no arrancó",
-                   "La tarjeta gráfica lo detecta, pero el escritorio no lo está usando.",
+    return Problem(tr("Hay un monitor en {name} que no arrancó", name=name),
+                   tr("La tarjeta gráfica lo detecta, pero el escritorio no lo está usando."),
                    steps=(MONITOR, CABLE, SESSION, COMPUTER, *port_steps(name, ctx, screens)))
 
 
@@ -143,40 +152,42 @@ def absent(screens: list[Screen], ctx: Context) -> list[Problem]:
         return []   # hay uno conectado sin arrancar, que puede ser este: ya se avisa de él
     here = {s.ident for s in screens}
     free = sorted({p for name in names for p in ctx.free.get(name, ())})
-    other = "Apaga el equipo y pasa el cable a otro puerto de la tarjeta gráfica" + (
-        f". Sin monitor ahora: {', '.join(free)}." if free else ".")
-    return [Problem(f"No se detecta {ident}",
-                    "Está guardado, pero su señal no llega por ningún puerto. Si lo desconectaste tú, no hagas caso.",
-                    steps=("Comprueba que está encendido.", INPUT, CABLE, MONITOR, other, OTHER_CABLE))
+    other = tr("Apaga el equipo y pasa el cable a otro puerto de la tarjeta gráfica") + (
+        tr(". Sin monitor ahora: {ports}.", ports=", ".join(free)) if free else ".")
+    return [Problem(tr("No se detecta {ident}", ident=ident),
+                    tr("Está guardado, pero su señal no llega por ningún puerto. Si lo desconectaste tú, no hagas "
+                       "caso."),
+                    steps=(tr("Comprueba que está encendido."), INPUT, CABLE, MONITOR, other, OTHER_CABLE))
             for ident in ctx.saved if ident not in here and not PORT.fullmatch(ident) and ident not in names]
 
 
 def no_image(screen: Screen, ctx: Context, screens: Iterable[Screen] = ()) -> Problem:
     """El monitor está en negro o se ve mal aunque para el sistema todo esté bien: solo lo sabe quien lo mira."""
     best = screen.best()
-    native = (f"Ponlo en su resolución nativa, {best}: en otra, las letras se ven borrosas.",) if (
+    native = (tr("Ponlo en su resolución nativa, {best}: en otra, las letras se ven borrosas.", best=best),) if (
         best and screen.mode and best.size != screen.mode.size) else ()
-    return Problem(f"Si {screen.title} está en negro o se ve raro",
-                   f"El sistema le envía {screen.mode} por {screen.name}, pero no puede saber qué muestra el panel.",
+    return Problem(tr("Si {title} está en negro o se ve raro", title=screen.title),
+                   tr("El sistema le envía {mode} por {name}, pero no puede saber qué muestra el panel.",
+                      mode=screen.mode, name=screen.name),
                    steps=(INPUT, *native, MONITOR, CABLE, *port_steps(screen.name, ctx, screens), LOWER))
 
 
 def explain(error: ScreenError, ports: tuple[str, ...] = ()) -> tuple[str, tuple[str, ...]]:
     """(causa probable, pasos de menos a más molesto) cuando no se consiguió el modo."""
     return {
-        "timeout": ("La tarjeta gráfica no terminó el cambio: su controlador se quedó esperando.",
-                    ("Espera un minuto por si se recupera solo.", COMPUTER)),
-        "gone": ("El monitor se desconectó durante el cambio y no volvió.",
-                 ("Comprueba que está encendido y en la entrada correcta.", CABLE, MONITOR, *ports, SESSION,
+        "timeout": (tr("La tarjeta gráfica no terminó el cambio: su controlador se quedó esperando."),
+                    (tr("Espera un minuto por si se recupera solo."), COMPUTER)),
+        "gone": (tr("El monitor se desconectó durante el cambio y no volvió."),
+                 (tr("Comprueba que está encendido y en la entrada correcta."), CABLE, MONITOR, *ports, SESSION,
                   COMPUTER)),
-        "rejected": ("La tarjeta gráfica rechazó ese modo: puede que el cable o el puerto no den para tanto.",
+        "rejected": (tr("La tarjeta gráfica rechazó ese modo: puede que el cable o el puerto no den para tanto."),
                      (LOWER, CABLE, *ports, SESSION, COMPUTER)),
-        "ignored": ("El monitor no llegó a ponerse en ese modo.",
+        "ignored": (tr("El monitor no llegó a ponerse en ese modo."),
                     (MONITOR, CABLE, LOWER, *ports, SESSION, COMPUTER)),
-        "vrr": ("El monitor o la tarjeta gráfica no aceptaron el cambio de VRR.",
-                ("En el menú del propio monitor, activa FreeSync, G-Sync o Adaptive-Sync.", CABLE, *ports, SESSION,
+        "vrr": (tr("El monitor o la tarjeta gráfica no aceptaron el cambio de VRR."),
+                (tr("En el menú del propio monitor, activa FreeSync, G-Sync o Adaptive-Sync."), CABLE, *ports, SESSION,
                  COMPUTER)),
-    }.get(error.kind, ("No se pudo hablar con el escritorio.", (SESSION, COMPUTER)))
+    }.get(error.kind, (tr("No se pudo hablar con el escritorio."), (SESSION, COMPUTER)))
 
 
 def apply_or_recover(backend, after: list[Screen], name: str, pause: float = 2) -> list[Screen]:

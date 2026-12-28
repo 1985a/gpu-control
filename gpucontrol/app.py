@@ -21,12 +21,13 @@ from . import APP_ID, __version__
 from .backend import Sample, open_backend
 from .common import fmt, hb_chip, icon, label, set_hb_chip, temp_level
 from .csvlog import CsvLog
+from .i18n import LANGUAGES, resolve, setup, tk, tr, tr_message
 from .page_control import ControlPage
 from .page_processes import ProcessesPage
 from .page_screens import ScreensPage
 from .page_sensors import SAMPLE_MS, History, SensorsPage
 from .page_summary import SummaryPage
-from .profile import gpu_status
+from .profile import gpu_status, load_language, save_language
 from .style import CSS, CSS_ACCENT_OLD, CSS_ACCENT_VARS
 
 HELPER = "/usr/lib/gpu-control/gpu-control-helper"
@@ -35,26 +36,26 @@ HELPER = "/usr/lib/gpu-control/gpu-control-helper"
 def helper_result(status: int, out: str, err: str) -> tuple[str | None, list[str]]:
     """Traduce lo que devolvió pkexec: (mensaje de error o None, ajustes que la tarjeta rechazó)."""
     if status == 126:
-        return "Autenticación cancelada", []
+        return tr("Autenticación cancelada"), []
     if status == 127:
         if "agent" in err:
-            return "No se puede pedir la contraseña: no hay ningún agente de polkit en marcha", []
-        return "Sin autorización para cambiar los ajustes", []
+            return tr("No se puede pedir la contraseña: no hay ningún agente de polkit en marcha"), []
+        return tr("Sin autorización para cambiar los ajustes"), []
     try:
         result = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        result = {"error": err.strip() or "sin respuesta"}
+        result = {"error": err.strip() or tr("sin respuesta")}
     if not result.get("ok"):
-        return f"No se aplicó: {result.get('error')}", []
+        return tr("No se aplicó: {error}", error=tr_message(str(result.get("error")))), []
     return None, result.get("errors", [])
 
 
 class MainWindow(Adw.ApplicationWindow):
-    PAGES = (("summary", "Resumen", "gpuc-chip-symbolic"),
-             ("sensors", "Sensores", "gpuc-sensors-symbolic"),
-             ("control", "Control y OC", "gpuc-control-symbolic"),
-             ("screens", "Monitores", "gpuc-monitor-symbolic"),
-             ("procs", "Procesos", "gpuc-processes-symbolic"))
+    PAGES = (("summary", tk("Resumen"), "gpuc-chip-symbolic"),
+             ("sensors", tk("Sensores"), "gpuc-sensors-symbolic"),
+             ("control", tk("Control y OC"), "gpuc-control-symbolic"),
+             ("screens", tk("Monitores"), "gpuc-monitor-symbolic"),
+             ("procs", tk("Procesos"), "gpuc-processes-symbolic"))
 
     def __init__(self, app, backend):
         super().__init__(application=app, title="GPU Control", width_request=880, height_request=480)
@@ -114,7 +115,7 @@ class MainWindow(Adw.ApplicationWindow):
             else:
                 self.remove_css_class(name)
         self.side_col.set_size_request(64 if narrow else 210, -1)
-        for w in (self.side_title, self.side_card, *(r.text for r in self.rows)):
+        for w in (self.side_title, self.side_card, self.live.txt, self.rec_chip.txt, *(r.text for r in self.rows)):
             w.set_visible(not narrow)
         for row in self.rows:
             row.icon.set_hexpand(narrow)   # sin texto, el icono va centrado
@@ -127,7 +128,7 @@ class MainWindow(Adw.ApplicationWindow):
         title.append(icon(APP_ID, 26))
         brand = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         brand.append(label("GPU Control", ["brand"]))
-        brand.append(label(f"versión {__version__}", ["brand-sub"]))
+        brand.append(label(tr("versión {version}", version=__version__), ["brand-sub"]))
         title.append(brand)
         header.set_title_widget(title)
 
@@ -144,15 +145,59 @@ class MainWindow(Adw.ApplicationWindow):
         gpu_box.append(self.gpu_dd)
         header.pack_start(gpu_box)
         self.live = hb_chip("gpuc-live-symbolic", "", "ok")
-        self.live.set_tooltip_text("Origen de los datos y frecuencia de lectura")
+        self.live.set_tooltip_text(f"{tr('Origen de los datos y frecuencia de lectura')}: {self._source()}")
+        header.pack_end(self._language_button())
         header.pack_end(self.live)
         self.temp_chip = hb_chip("gpuc-temp-symbolic", "—", "ok")
-        self.temp_chip.set_tooltip_text("Temperatura de la GPU")
+        self.temp_chip.set_tooltip_text(tr("Temperatura de la GPU"))
         header.pack_end(self.temp_chip)
-        self.rec_chip = hb_chip("gpuc-record-symbolic", "Grabando CSV", "fail")
+        self.rec_chip = hb_chip("gpuc-record-symbolic", tr("Grabando CSV"), "fail")
+        self.rec_chip.set_tooltip_text(tr("Grabando CSV"))
         self.rec_chip.set_visible(False)
         header.pack_end(self.rec_chip)
         return header
+
+    def _language_button(self) -> Gtk.MenuButton:
+        """Botón «ES» o «EN» con los idiomas disponibles."""
+        self.language = load_language()
+        menu = Gio.Menu()
+        for key, name in LANGUAGES.items():
+            menu.append(tr(name), f"win.language::{key}")
+        action = Gio.SimpleAction.new_stateful("language", GLib.VariantType.new("s"), GLib.Variant("s", self.language))
+        # en idle: cambiar de idioma cierra esta ventana, y antes debe cerrarse el menú
+        action.connect("activate", lambda _a, value: GLib.idle_add(self.switch_language, value.get_string()))
+        self.add_action(action)
+        button = Gtk.MenuButton(menu_model=menu, tooltip_text=tr("Idioma"), always_show_arrow=True)
+        button.set_child(Adw.ButtonContent(icon_name="gpuc-globe-symbolic", label=resolve(self.language).upper()))
+        button.update_property([Gtk.AccessibleProperty.LABEL], [tr("Idioma")])
+        return button
+
+    def switch_language(self, setting: str) -> None:
+        """Guarda el idioma y vuelve a crear la ventana tal como estaba: tarjeta, página, historial y ajustes."""
+        if setting == self.language:
+            return
+        if self.helper_running or self.screens.changing:
+            self.toast(tr("Espera: todavía se están aplicando los cambios anteriores"))
+            return
+        try:
+            save_language(setting)
+        except OSError as e:
+            self.toast(tr("No se pudo guardar el idioma: {error}", error=e.strerror))
+            return
+        setup(setting)
+        app = self.get_application()
+        new = MainWindow(app, self.backend)
+        new.set_default_size(self.get_width(), self.get_height())
+        new.gpu_dd.set_selected(self.gpu_index)
+        new.history, new.session_start = self.history, self.session_start
+        new.control.copy_from(self.control)
+        new.csv, self.csv = self.csv, None   # la grabación sigue en el mismo archivo
+        new.sensors.rec.set_active(new.csv is not None)
+        new.side.select_row(new.rows[[r.page_key for r in self.rows].index(self.stack.get_visible_child_name())])
+        if self.is_maximized():
+            new.maximize()
+        new.present()
+        self.close()
 
     @staticmethod
     def _short_name_factory() -> Gtk.SignalListItemFactory:
@@ -166,9 +211,9 @@ class MainWindow(Adw.ApplicationWindow):
         body = Gtk.Box()
         # hexpand explícito: si no, hereda el de sus etiquetas y se estira en pantallas anchas
         side_col = self.side_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["sidebar"], hexpand=False)
-        self.side_title = label("SECCIONES", ["side-title"])
+        self.side_title = label(tr("SECCIONES"), ["side-title"])
         side_col.append(self.side_title)
-        side = Gtk.ListBox(css_classes=["navigation-sidebar"], selection_mode=Gtk.SelectionMode.SINGLE,
+        side = self.side = Gtk.ListBox(css_classes=["navigation-sidebar"], selection_mode=Gtk.SelectionMode.SINGLE,
                            vexpand=True)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, hexpand=True)
         self.summary = SummaryPage(self)
@@ -180,7 +225,7 @@ class MainWindow(Adw.ApplicationWindow):
         pages = (self.summary, self.sensors, self.control, self.screens, self.procs)
         for (key, text, icon_name), page in zip(self.PAGES, pages, strict=True):
             self.stack.add_named(page, key)
-            self.rows.append(self._side_row(key, text, icon_name))
+            self.rows.append(self._side_row(key, tr(text), icon_name))
             side.append(self.rows[-1])
         side.connect("row-selected", lambda _list, row: row and self.stack.set_visible_child_name(row.page_key))
         side.select_row(side.get_row_at_index(0))
@@ -207,10 +252,10 @@ class MainWindow(Adw.ApplicationWindow):
         """Resumen en vivo al pie de la barra lateral, visible en cualquier página."""
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["side-card"])
         self.side_stats = {}
-        for key, name, icon_name, tone in (("temp", "Temp.", "gpuc-temp-symbolic", "tone-orange"),
-                                           ("util", "Uso", "gpuc-util-symbolic", "tone-accent"),
-                                           ("power", "Consumo", "gpuc-power-symbolic", "tone-pink"),
-                                           ("fan", "Ventilador", "gpuc-fan-symbolic", "tone-violet")):
+        for key, name, icon_name, tone in (("temp", tr("Temp."), "gpuc-temp-symbolic", "tone-orange"),
+                                           ("util", tr("Uso"), "gpuc-util-symbolic", "tone-accent"),
+                                           ("power", tr("Consumo"), "gpuc-power-symbolic", "tone-pink"),
+                                           ("fan", tr("Ventilador"), "gpuc-fan-symbolic", "tone-violet")):
             row = Gtk.Box(spacing=8)
             row.append(icon(icon_name, 12, [tone]))
             row.append(label(name, ["side-stat-key"], hexpand=True))
@@ -274,20 +319,22 @@ class MainWindow(Adw.ApplicationWindow):
             self.procs.update()
         if self.csv:
             self._record(x)
-        mode = "SIMULADO" if self.backend.mock else "NVML"
-        set_hb_chip(self.live, text=f"{mode} · {SAMPLE_MS} ms", kind="violet" if self.backend.mock else "ok")
+        set_hb_chip(self.live, text=self._source(), kind="violet" if self.backend.mock else "ok")
         self._update_chrome(x)
         self._update_statusbar()
         return True
+
+    def _source(self) -> str:
+        return f"{tr('SIMULADO') if self.backend.mock else 'NVML'} · {SAMPLE_MS} ms"
 
     def _update_statusbar(self) -> None:
         s = self.static
         up = int(time.monotonic() - self.session_start)
         self.status_text.set_label(
             f"Wayland · NVML {s.nvml} · Driver {s.driver} · "
-            f"{'Persistencia ON' if s.persistence else 'Persistencia OFF'}"
-            f"{' · ● grabando CSV' if self.csv else ''}"
-            f"   ·   Sesión {up // 3600:02d}:{up % 3600 // 60:02d}:{up % 60:02d}")
+            + (tr("Persistencia ON") if s.persistence else tr("Persistencia OFF"))
+            + (f" · ● {tr('grabando CSV')}" if self.csv else "")
+            + f"   ·   {tr('Sesión')} {up // 3600:02d}:{up % 3600 // 60:02d}:{up % 60:02d}")
 
     # --- CSV ---
     def toggle_csv(self, on: bool):
@@ -296,18 +343,18 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 self.csv = CsvLog(folder)
             except OSError as e:
-                self.toast(f"No se pudo crear el CSV: {e.strerror}")
+                self.toast(tr("No se pudo crear el CSV: {error}", error=e.strerror))
                 self.sensors.rec.set_active(False)
                 return
-            self.toast(f"Grabando en {self.csv.path}")
+            self.toast(tr("Grabando en {path}", path=self.csv.path))
         elif not on and self.csv:
             log, self.csv = self.csv, None
             try:
                 log.close()
             except OSError as e:
-                self.toast(f"CSV incompleto: {e.strerror}")
+                self.toast(tr("CSV incompleto: {error}", error=e.strerror))
                 return
-            self.toast(f"CSV guardado: {log.path}")
+            self.toast(tr("CSV guardado: {path}", path=log.path))
 
     def _record(self, x: Sample):
         try:
@@ -318,23 +365,22 @@ class MainWindow(Adw.ApplicationWindow):
     # --- reporte ---
     def report(self) -> str:
         s, x = self.static, self.last_sample
-        lines = [f"GPU Control {__version__} — reporte {dt.datetime.now():%Y-%m-%d %H:%M}", ""]
-        for k, v in vars(s).items():
-            lines.append(f"{k:>18}: {v}")
+        lines = [tr("GPU Control {version} — reporte {date}",
+                    version=__version__, date=f"{dt.datetime.now():%Y-%m-%d %H:%M}"), ""]
+        lines += [f"{k:>18}: {tr(v) if isinstance(v, str) else v}" for k, v in vars(s).items()]
         if x:
-            lines += ["", "Lectura actual:"]
-            for k, v in vars(x).items():
-                if k != "t":
-                    lines.append(f"{k:>18}: {v}")
+            lines += ["", tr("Lectura actual:")]
+            reading = vars(x) | {"reasons": [tr(reason) for reason in x.reasons]}
+            lines += [f"{k:>18}: {v}" for k, v in reading.items() if k != "t"]
         return "\n".join(lines) + "\n"
 
     def copy_report(self):
         self.get_clipboard().set_content(Gdk.ContentProvider.new_for_bytes(
             "text/plain;charset=utf-8", GLib.Bytes.new(self.report().encode())))
-        self.toast("Información copiada al portapapeles")
+        self.toast(tr("Información copiada al portapapeles"))
 
     def export_report(self):
-        dialog = Gtk.FileDialog(title="Exportar reporte", initial_name="gpu-control-reporte.txt")
+        dialog = Gtk.FileDialog(title=tr("Exportar reporte"), initial_name=tr("gpu-control-reporte.txt"))
 
         def done(d, res):
             try:
@@ -344,26 +390,26 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 f.replace_contents(self.report().encode(), None, False, Gio.FileCreateFlags.NONE, None)
             except GLib.Error as e:
-                self.toast(f"No se pudo guardar el reporte: {e.message}")
+                self.toast(tr("No se pudo guardar el reporte: {error}", error=e.message))
                 return
-            self.toast(f"Reporte guardado en {f.get_parse_name()}")
+            self.toast(tr("Reporte guardado en {path}", path=f.get_parse_name()))
 
         dialog.save(self, None, done)
 
     # --- helper con privilegios ---
     def run_helper(self, args, stdin_text, ok_msg, on_ok):
         if self.backend.mock:
-            self.toast(f"(simulado) {ok_msg}")
+            self.toast(f"({tr('simulado')}) {ok_msg}")
             on_ok()
             return
         if self.helper_running:
-            self.toast("Espera: todavía se están aplicando los cambios anteriores")
+            self.toast(tr("Espera: todavía se están aplicando los cambios anteriores"))
             return
         if not shutil.which("pkexec"):
-            self.toast("Falta pkexec (paquete polkit)")
+            self.toast(tr("Falta pkexec (paquete polkit)"))
             return
         if not os.path.exists(HELPER):
-            self.toast("El helper no está instalado; instala el paquete gpu-control")
+            self.toast(tr("El helper no está instalado; instala el paquete gpu-control"))
             return
         flags = Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
         if stdin_text is not None:
@@ -371,7 +417,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             proc = Gio.Subprocess.new(["pkexec", HELPER, *args], flags)
         except GLib.Error as e:
-            self.toast(f"No se pudo ejecutar pkexec: {e.message}")
+            self.toast(tr("No se pudo ejecutar pkexec: {error}", error=e.message))
             return
         self.helper_running = True
 
@@ -380,13 +426,13 @@ class MainWindow(Adw.ApplicationWindow):
             try:
                 _, out, err = p.communicate_utf8_finish(res)
             except GLib.Error as e:
-                self.toast(f"Error: {e.message}")
+                self.toast(tr("Error: {error}", error=e.message))
                 return
             error, rejected = helper_result(p.get_exit_status() if p.get_if_exited() else -1, out or "", err or "")
             if error:
                 self.toast(error)
                 return
-            self.toast(ok_msg if not rejected else "Aplicado en parte: la tarjeta rechazó algún ajuste")
+            self.toast(ok_msg if not rejected else tr("Aplicado en parte: la tarjeta rechazó algún ajuste"))
             on_ok()
             self.control.show_errors(rejected)
 
@@ -433,15 +479,16 @@ class App(Adw.Application):
         try:
             self.backend = self.backend or open_backend()
             if self.backend.count() == 0:
-                raise RuntimeError("No se detectó ninguna GPU NVIDIA")
+                raise RuntimeError(tr("No se detectó ninguna GPU NVIDIA"))
             win = MainWindow(self, self.backend)
         except Exception as e:
             win = Adw.ApplicationWindow(application=self, title="GPU Control", default_width=640,
                                         default_height=420)
-            reason = GLib.markup_escape_text(str(e))   # la descripción admite marcas
-            page = Adw.StatusPage(icon_name="dialog-warning-symbolic", title="No se pudo leer la GPU",
-                                  description=f"{reason}\n\nRevisa que el driver NVIDIA esté cargado "
-                                              "(nvidia-utils instalado y `nvidia-smi` funcionando).")
+            reason = GLib.markup_escape_text(tr_message(str(e)))   # la descripción admite marcas
+            page = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=tr("No se pudo leer la GPU"),
+                                  description=tr("{reason}\n\nRevisa que el driver NVIDIA esté cargado (nvidia-utils "
+                                                 "instalado y `nvidia-smi` funcionando).",
+                                                 reason=reason))
             tv = Adw.ToolbarView()
             tv.add_top_bar(Adw.HeaderBar())
             tv.set_content(page)
@@ -455,7 +502,8 @@ class App(Adw.Application):
 
 
 def main(argv=None) -> int:
+    setup(load_language())
     if not os.environ.get("WAYLAND_DISPLAY"):
-        print("GPU Control requiere una sesión Wayland (WAYLAND_DISPLAY no está definido).", file=sys.stderr)
+        print(tr("GPU Control requiere una sesión Wayland (WAYLAND_DISPLAY no está definido)."), file=sys.stderr)
         return 1
     return App().run(argv or sys.argv)
