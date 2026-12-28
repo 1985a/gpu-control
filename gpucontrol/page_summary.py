@@ -19,6 +19,13 @@ if TYPE_CHECKING:
     from .app import MainWindow
 
 
+def fan_channels(n: int) -> str:
+    """NVML cuenta canales de control, no ventiladores: un canal puede mover varios."""
+    if not n:
+        return "Sin control"
+    return "1 canal" if n == 1 else f"{n} canales"
+
+
 class SummaryPage(Gtk.ScrolledWindow):
     def __init__(self, win: MainWindow):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
@@ -77,6 +84,8 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.g_vram = RingGauge("VRAM", BLUE, "gpuc-vram-symbolic")
         self.g_power = RingGauge("Consumo", PINK, "gpuc-power-symbolic")
         self.g_fan = RingGauge("Ventilador", VIOLET, "gpuc-fan-symbolic")
+        self.g_fan.set_tooltip_text("Canales de control que ofrece la tarjeta. Un canal puede mover varios "
+                                    "ventiladores, así que puede haber más ventiladores que canales.")
         self.gauges = (self.g_temp, self.g_util, self.g_vram, self.g_power, self.g_fan)
         for i, g in enumerate(self.gauges):
             gauges.attach(g, i, 0, 1, 1)
@@ -182,7 +191,7 @@ class SummaryPage(Gtk.ScrolledWindow):
                          fmt(x.power, "W"), f"Límite {fmt(x.power_limit, ' W')}")
         fan = x.fan_percent[0] if x.fan_percent else None
         self.g_fan.set(fan / 100 if fan is not None else None, fmt(fan, "%"),
-                       f"{len(x.fan_percent)} ventil." if x.fan_percent else "Sin control")
+                       fan_channels(len(x.fan_percent)))
 
         self._set_clock(self.c_core, x.clock_core, s.clock_max_core,
                         f"Boost {fmt(s.clock_base_boost)} · Máx {fmt(s.clock_max_core)}")
