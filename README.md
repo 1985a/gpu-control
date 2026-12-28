@@ -21,6 +21,8 @@ Nativo **Wayland** (GTK4 + libadwaita); no usa X11, XWayland ni `nvidia-settings
   enlace y tráfico PCIe, NVENC/NVDEC, y grabación a CSV (se guarda en tu carpeta Documentos).
 - **Control y OC**: límite de potencia, offset de núcleo y memoria, ventilador automático, fijo
   o con curva editable (arrastrar puntos, doble clic agrega, clic derecho quita) con histéresis.
+  Muestra cuántos canales de ventilador declara la tarjeta y la velocidad de cada uno (un canal
+  puede mover varios ventiladores).
   Perfiles guardables y opción de aplicarlos al iniciar el sistema.
 - **Monitores**: resolución, frecuencia y VRR de cada monitor, solo con lo que admite. En Sway, KDE Plasma, GNOME y los
   escritorios compatibles con `wlr-randr` (Hyprland, labwc, Wayfire…).

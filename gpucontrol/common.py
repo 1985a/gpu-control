@@ -17,6 +17,28 @@ def fmt(v, suffix="", none="—", digits=0):
     return f"{s}{suffix}"
 
 
+FAN_CHANNELS_HELP = ("Canales de control que declara la tarjeta. Un canal puede mover varios ventiladores: "
+                     "si ves más ventiladores que canales, algunos comparten canal.")
+
+
+def fan_count_text(n: int) -> str:
+    if not n:
+        return "Sin control"
+    return "1 canal" if n == 1 else f"{n} canales"
+
+
+def fan_lines(channels: list[tuple[int | None, int | None]]) -> list[str]:
+    """Una línea por canal; las rpm solo salen si el driver las da."""
+    if not channels:
+        return ["La tarjeta no declara ventiladores controlables"]
+    return [f"Canal {i}: {fmt(percent, ' %')}" + (f" · {fmt(rpm, ' rpm')}" if rpm is not None else "")
+            for i, (percent, rpm) in enumerate(channels, 1)]
+
+
+def fan_tooltip(channels: list[tuple[int | None, int | None]]) -> str:
+    return "\n".join(fan_lines(channels) + ([FAN_CHANNELS_HELP] if channels else []))
+
+
 def label(text="", css=(), xalign=0.0, **kw) -> Gtk.Label:
     return Gtk.Label(label=text, xalign=xalign, css_classes=list(css), **kw)
 

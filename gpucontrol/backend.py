@@ -88,6 +88,8 @@ class Sample:
     clock_video: int | None = None
     fan_percent: list[int] = field(default_factory=list)
     fan_target: list[int] = field(default_factory=list)
+    # Un (%, rpm) por canal que declara la tarjeta; None donde el driver no da el dato.
+    fan_channels: list[tuple[int | None, int | None]] = field(default_factory=list)
     pstate: int | None = None
     reasons: list[str] = field(default_factory=list)
     pcie_link: str | None = None
@@ -213,7 +215,8 @@ class NvmlBackend:
         s.clock_mem = safe(d.clock_now, CLOCK_MEM)
         s.clock_video = safe(d.clock_now, CLOCK_VIDEO)
         n = self.static(i).fans
-        s.fan_percent = [v for v in (safe(d.fan_speed, f) for f in range(n)) if v is not None]
+        s.fan_channels = [(safe(d.fan_speed, f), safe(d.fan_rpm, f)) for f in range(n)]
+        s.fan_percent = [percent for percent, _ in s.fan_channels if percent is not None]
         s.fan_target = [v for v in (safe(d.fan_target, f) for f in range(n)) if v is not None]
         s.pstate = safe(d.pstate)
         r = safe(d.event_reasons)
@@ -277,7 +280,8 @@ class MockBackend:
                    vram_total_mb=12288, power=round(32 + load * 318 + random.uniform(-6, 6), 1),
                    power_limit=350.0, clock_core=int(210 + load * 1700 + random.uniform(-15, 15)),
                    clock_mem=405 if load < 0.1 else 9501, clock_video=int(555 + load * 1100),
-                   fan_percent=[fan, fan], fan_target=[fan, fan], pstate=8 if load < 0.1 else 0,
+                   fan_percent=[fan, fan], fan_target=[fan, fan],
+                   fan_channels=[(fan, fan * 33), (fan, fan * 33 - 9)], pstate=8 if load < 0.1 else 0,
                    pcie_link="x16 4.0" if load > 0.1 else "x16 1.1",
                    pcie_tx_mbs=random.uniform(5, 120) * load, pcie_rx_mbs=random.uniform(20, 300) * load,
                    encoder=0, decoder=0)

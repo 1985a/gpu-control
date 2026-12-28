@@ -11,19 +11,12 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from . import APP_ID
 from .backend import Sample, StaticInfo
-from .common import (badge, clear, fmt, icon, icon_button, icon_pill, label, page_box, panel, set_badge,
-                     stack_when_narrow, temp_level)
+from .common import (badge, clear, fan_count_text, fan_tooltip, fmt, icon, icon_button, icon_pill, label,
+                     page_box, panel, set_badge, stack_when_narrow, temp_level)
 from .widgets import ACCENT, BLUE, ORANGE, PINK, VIOLET, RingGauge
 
 if TYPE_CHECKING:
     from .app import MainWindow
-
-
-def fan_channels(n: int) -> str:
-    """NVML cuenta canales de control, no ventiladores: un canal puede mover varios."""
-    if not n:
-        return "Sin control"
-    return "1 canal" if n == 1 else f"{n} canales"
 
 
 class SummaryPage(Gtk.ScrolledWindow):
@@ -84,8 +77,6 @@ class SummaryPage(Gtk.ScrolledWindow):
         self.g_vram = RingGauge("VRAM", BLUE, "gpuc-vram-symbolic")
         self.g_power = RingGauge("Consumo", PINK, "gpuc-power-symbolic")
         self.g_fan = RingGauge("Ventilador", VIOLET, "gpuc-fan-symbolic")
-        self.g_fan.set_tooltip_text("Canales de control que ofrece la tarjeta. Un canal puede mover varios "
-                                    "ventiladores, así que puede haber más ventiladores que canales.")
         self.gauges = (self.g_temp, self.g_util, self.g_vram, self.g_power, self.g_fan)
         for i, g in enumerate(self.gauges):
             gauges.attach(g, i, 0, 1, 1)
@@ -191,7 +182,8 @@ class SummaryPage(Gtk.ScrolledWindow):
                          fmt(x.power, "W"), f"Límite {fmt(x.power_limit, ' W')}")
         fan = x.fan_percent[0] if x.fan_percent else None
         self.g_fan.set(fan / 100 if fan is not None else None, fmt(fan, "%"),
-                       fan_channels(len(x.fan_percent)))
+                       fan_count_text(len(x.fan_channels)))
+        self.g_fan.set_tooltip_text(fan_tooltip(x.fan_channels))
 
         self._set_clock(self.c_core, x.clock_core, s.clock_max_core,
                         f"Boost {fmt(s.clock_base_boost)} · Máx {fmt(s.clock_max_core)}")

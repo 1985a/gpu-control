@@ -11,7 +11,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from .backend import Limits, Sample
-from .common import badge, fmt, icon, icon_button, label, page_box, section_title, stack_when_narrow
+from .common import (FAN_CHANNELS_HELP, badge, fan_lines, fmt, icon, icon_button, label, page_box, section_title,
+                     stack_when_narrow)
 from .profile import (ACTIVE_FILE, ANY_OFFSET, DEFAULT_CURVE, Profile, ValidationError, gpu_status,
                       load_user_profiles, save_user_profiles, validate)
 from .widgets import FanCurveEditor
@@ -342,5 +343,6 @@ class ControlPage(Gtk.ScrolledWindow):
         self.curve.set_live(x.temp, fan)
         self.auto_big.set_label(fmt(fan, " %"))
         self.fan_live.set_label(
-            f"Ahora: {fmt(x.temp, ' °C')} · ventilador {fmt(fan, '%')} "
-            f"(objetivo {fmt(x.fan_target[0] if x.fan_target else None, '%')})")
+            f"Ahora: {fmt(x.temp, ' °C')} · objetivo {fmt(x.fan_target[0] if x.fan_target else None, '%')}\n"
+            + "\n".join(fan_lines(x.fan_channels)))
+        self.fan_live.set_tooltip_text(FAN_CHANNELS_HELP if x.fan_channels else None)

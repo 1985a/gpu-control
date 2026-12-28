@@ -97,6 +97,13 @@ class ClockOffset(Structure):  # nvmlClockOffset_v1_t (drivers 555+)
 
 CLOCK_OFFSET_V1 = sizeof(ClockOffset) | (1 << 24)
 
+
+class FanSpeedInfo(Structure):  # nvmlFanSpeedInfo_v1_t (drivers 565+)
+    _fields_ = [("version", c_uint), ("fan", c_uint), ("speed", c_uint)]
+
+
+FAN_SPEED_V1 = sizeof(FanSpeedInfo) | (1 << 24)
+
 _lib: ctypes.CDLL | None = None
 
 
@@ -311,6 +318,11 @@ class Device:
 
     def fan_target(self, fan: int) -> int:
         return _uint("nvmlDeviceGetTargetFanSpeed", self.handle, c_uint(fan))
+
+    def fan_rpm(self, fan: int) -> int:
+        info = FanSpeedInfo(version=FAN_SPEED_V1, fan=fan)
+        _call("nvmlDeviceGetFanSpeedRPM", self.handle, byref(info))
+        return info.speed
 
     def fan_min_max(self) -> tuple[int, int]:
         lo, hi = c_uint(), c_uint()
